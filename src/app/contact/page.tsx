@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import PulseRings from "@/components/PulseRings";
+import ParticleField from "@/components/ParticleField";
 import { useRef, useState } from "react";
 import { useTheme } from "@/context/ThemeContext";
 
@@ -78,7 +78,7 @@ export default function Contact() {
   if (showEvent) {
     return (
       <div className="relative min-h-[calc(100vh-4rem)] overflow-hidden py-20 px-6">
-        <PulseRings />
+        <ParticleField pattern="hex" hue={0.3} density={480} />
         <div className="relative z-10 max-w-4xl mx-auto pt-4">
           {/* Image — Busan WDC 3D city */}
           <div className={`overflow-hidden rounded-lg relative ${isWhite ? "bg-[#f5f3ec]" : "bg-[#0a0a0a]"} mb-12`}>
@@ -152,7 +152,7 @@ export default function Contact() {
 
   return (
     <div className="relative min-h-[calc(100vh-4rem)] flex items-start justify-center overflow-hidden pt-10 pb-20 px-6">
-      <PulseRings />
+      <ParticleField pattern="hex" hue={0.3} density={480} />
 
       <div className="relative z-10 max-w-xl w-full">
         {/* CAD frame */}

@@ -1,10 +1,10 @@
 import Image from "next/image";
-import NeuralNet from "@/components/NeuralNet";
+import ParticleField from "@/components/ParticleField";
 
 export default function AIDesign() {
   return (
     <div className="relative min-h-screen overflow-hidden">
-      <NeuralNet />
+      <ParticleField pattern="grid" hue={0.45} density={720} />
 
       <div className="relative z-10 py-20 px-6">
         <div className="max-w-6xl mx-auto">

@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useCallback, useRef } from "react";
-import HexGrid from "@/components/HexGrid";
+import ParticleField from "@/components/ParticleField";
 
 const links: Record<string, string> = {
   sleev: "https://www.behance.net/gallery/239009133/Sleev",
@@ -142,7 +142,7 @@ export default function Works() {
 
   return (
     <div className="relative min-h-screen overflow-hidden">
-      <HexGrid />
+      <ParticleField pattern="hex" hue={0.65} density={560} />
 
       <div className="relative z-10 py-20 px-6">
         <div className="mx-auto max-w-[1800px]">
