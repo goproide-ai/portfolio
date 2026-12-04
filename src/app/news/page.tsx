@@ -1,5 +1,5 @@
 import Link from "next/link";
-import StaticNoise from "@/components/StaticNoise";
+import ParticleField from "@/components/ParticleField";
 import FeaturedNewsCard from "@/components/FeaturedNewsCard";
 
 const featured = [
@@ -94,7 +94,7 @@ const others = [
 export default function News() {
   return (
     <div className="relative min-h-screen overflow-hidden">
-      <StaticNoise />
+      <ParticleField pattern="grid" hue={0.85} density={520} />
 
       <div className="relative z-10 py-20 px-6">
         <div className="max-w-6xl mx-auto">

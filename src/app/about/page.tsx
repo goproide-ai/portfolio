@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import ParticleNet from "@/components/ParticleNet";
+import ParticleField from "@/components/ParticleField";
 import { useTheme } from "@/context/ThemeContext";
 import { useState, useRef, useEffect } from "react";
 
@@ -41,7 +41,7 @@ export default function About() {
 
   return (
     <div className="relative min-h-screen overflow-hidden">
-      <ParticleNet />
+      <ParticleField pattern="grid" hue={0.15} density={560} />
 
       <div className="relative z-10 flex flex-col md:flex-row min-h-[calc(100vh-4rem)]">
 

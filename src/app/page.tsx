@@ -1,139 +1,122 @@
 "use client";
 
-import InteractiveGrid from "@/components/InteractiveGrid";
+import Link from "next/link";
+import { useRef, useState } from "react";
+import ParticleHero from "@/components/ParticleHero";
 import { useTheme } from "@/context/ThemeContext";
 
 export default function Home() {
   const { theme, setTheme, isWhite } = useTheme();
+  const nameRef = useRef<HTMLHeadingElement>(null);
+  const [particlesReady, setParticlesReady] = useState(false);
+
+  const ink = isWhite ? "#111" : "#ededed";
+  const muted = isWhite ? "#4a4a4a" : "#a3a3a3";
+  const quiet = isWhite ? "#6b6b6b" : "#7a7a7a";
+  const rule = isWhite ? "#c4c4c4" : "#2e2e2e";
 
   return (
     <div
-      className={`relative min-h-[calc(100vh-4rem)] flex items-center justify-center overflow-hidden transition-colors duration-500 ${
+      className={`home-hero relative min-h-[calc(100svh-4rem)] flex items-center justify-center overflow-hidden transition-colors duration-500 ${
         isWhite ? "theme-white" : "theme-black"
       }`}
     >
-      <InteractiveGrid theme={theme} />
+      <ParticleHero targetRef={nameRef} theme={theme} onReady={() => setParticlesReady(true)} />
 
-      {/* Theme toggle */}
-      <div className="absolute bottom-6 right-6 z-20 flex items-center gap-2">
-        <span
-          className="font-mono text-[9px] tracking-[0.3em] uppercase transition-colors"
-          style={{ color: isWhite ? "#555" : "#666" }}
-        >
-          Theme
-        </span>
-        <button
-          onClick={() => setTheme("black")}
-          className={`w-6 h-6 border transition-all duration-300 ${
-            !isWhite ? "border-[#8B5CF6]" : "border-[#bbb] hover:border-[#888]"
-          }`}
-          style={{ backgroundColor: "#0a0a0a" }}
-          title="Dark"
-        />
-        <button
-          onClick={() => setTheme("white")}
-          className={`w-6 h-6 border transition-all duration-300 ${
-            isWhite ? "border-[#8B5CF6]" : "border-[#444] hover:border-[#888]"
-          }`}
-          style={{ backgroundColor: "#f0f0f0" }}
-          title="Light"
-        />
-      </div>
-
-      {/* Content */}
-      <div className="relative z-10 px-8 max-w-5xl w-full">
-        <div className="relative p-14 md:p-20">
+      <div className="relative z-10 w-full max-w-6xl pointer-events-none" style={{ paddingInline: "clamp(1.25rem, 4vw, 2.5rem)" }}>
+        <div className="relative" style={{ padding: "clamp(2.5rem, 6vw, 5rem) clamp(1.25rem, 5vw, 4rem)" }}>
           {/* CAD corner markers */}
-          <div
-            className="absolute top-0 left-0 w-10 h-10 border-t border-l transition-colors"
-            style={{ borderColor: isWhite ? "#bbb" : "#333" }}
-          />
-          <div
-            className="absolute top-0 right-0 w-10 h-10 border-t border-r transition-colors"
-            style={{ borderColor: isWhite ? "#bbb" : "#333" }}
-          />
-          <div
-            className="absolute bottom-0 left-0 w-10 h-10 border-b border-l transition-colors"
-            style={{ borderColor: isWhite ? "#bbb" : "#333" }}
-          />
-          <div
-            className="absolute bottom-0 right-0 w-10 h-10 border-b border-r transition-colors"
-            style={{ borderColor: isWhite ? "#bbb" : "#333" }}
-          />
-
+          {["top-0 left-0 border-t border-l", "top-0 right-0 border-t border-r", "bottom-0 left-0 border-b border-l", "bottom-0 right-0 border-b border-r"].map(
+            (pos) => (
+              <span
+                key={pos}
+                aria-hidden="true"
+                className={`absolute w-8 h-8 md:w-10 md:h-10 transition-colors ${pos}`}
+                style={{ borderColor: rule }}
+              />
+            )
+          )}
 
           <h1
-            className="font-sans font-bold tracking-[-0.02em] leading-none mb-4 animate-fadeInUp"
+            ref={nameRef}
+            className="font-sans font-bold leading-[0.95] tracking-[-0.02em] whitespace-nowrap transition-colors duration-700"
             style={{
-              fontSize: "clamp(3rem, 10vw, 8rem)",
-              color: isWhite ? "#111" : "#ededed",
-              animationDelay: "0.25s",
-              animationFillMode: "both",
+              fontSize: "clamp(2.6rem, 10.5vw, 8.5rem)",
+              color: particlesReady ? "transparent" : ink,
             }}
           >
             SUNGCHAN KO
           </h1>
 
-          {/* Role line */}
-          <div
-            className="flex items-center gap-4 mb-8 animate-fadeIn"
-            style={{ animationDelay: "0.45s", animationFillMode: "both" }}
-          >
-            <div
-              className="w-8 h-[1px]"
-              style={{ background: "linear-gradient(90deg,#8B5CF6,#38BDF8)" }}
-            />
-            <span
-              className="font-sans text-sm md:text-base font-light tracking-[0.25em]"
-              style={{ color: isWhite ? "#555" : "#999" }}
-            >
-              Industrial Designer
-            </span>
-            <span
-              className="font-mono text-sm md:text-base font-light"
-              style={{ color: isWhite ? "#aaa" : "#555" }}
-            >
-              &amp;
-            </span>
-            <span
-              className="font-sans text-sm md:text-base font-light tracking-[0.25em]"
-              style={{ color: isWhite ? "#555" : "#999" }}
-            >
-              Professor
-            </span>
-          </div>
-
           <p
-            className="font-mono text-[10px] tracking-[0.2em] animate-fadeIn"
-            style={{
-              color: isWhite ? "#777" : "#555",
-              animationDelay: "0.6s",
-              animationFillMode: "both",
-            }}
+            className="font-sans text-base md:text-xl font-medium tracking-[0.02em] animate-fadeIn"
+            style={{ color: ink, marginTop: "clamp(1.25rem, 2.5vw, 2rem)", animationDelay: "1.1s", animationFillMode: "both" }}
+          >
+            Industrial Designer <span style={{ color: quiet }}>&amp;</span> Professor
+          </p>
+          <p
+            className="font-sans text-sm md:text-[15px] leading-relaxed animate-fadeIn"
+            style={{ color: muted, marginTop: "0.5rem", animationDelay: "1.25s", animationFillMode: "both" }}
           >
             Seoul National University of Science and Technology
-            <br />
-            <span style={{ color: isWhite ? "#aaa" : "#3a3a3a" }}>
-              Dept. of Industrial Design
-            </span>
+            <span className="hidden sm:inline" style={{ color: quiet }}> · </span>
+            <br className="sm:hidden" />
+            Dept. of Industrial Design
           </p>
-        </div>
 
-        {/* Bottom meta */}
-        <div className="flex justify-between px-2">
-          <span
-            className="font-mono text-[8px]"
-            style={{ color: isWhite ? "#bbb" : "#2a2a2a" }}
+          <div
+            className="flex flex-wrap items-center gap-3 pointer-events-auto animate-fadeIn"
+            style={{ marginTop: "clamp(2rem, 4vw, 2.75rem)", animationDelay: "1.4s", animationFillMode: "both" }}
           >
-            00.00 / 00.00
-          </span>
-          <span
-            className="font-mono text-[8px]"
-            style={{ color: isWhite ? "#bbb" : "#2a2a2a" }}
-          >
-            v1.0
-          </span>
+            <Link
+              href="/works"
+              className="hero-cta group inline-flex items-center gap-3 text-sm font-medium tracking-[0.04em] transition-colors"
+              style={{ padding: "0.8rem 1.25rem", background: ink, color: isWhite ? "#f5f5f5" : "#0a0a0a" }}
+            >
+              View works
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="transition-transform duration-200 group-hover:translate-x-1">
+                <path d="M3 8h10m0 0L9 4m4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </Link>
+            <Link
+              href="/about"
+              className="hero-cta inline-flex items-center text-sm font-medium tracking-[0.04em] border transition-colors"
+              style={{ padding: "0.8rem 1.25rem", borderColor: rule, color: ink }}
+            >
+              About
+            </Link>
+          </div>
         </div>
+      </div>
+
+      {/* Interaction hint */}
+      <p
+        className="absolute bottom-6 left-6 md:left-10 z-20 font-sans text-xs animate-fadeIn"
+        style={{ color: quiet, animationDelay: "2s", animationFillMode: "both" }}
+      >
+        <span className="hidden md:inline">Move to scatter · Click to send a pulse</span>
+        <span className="md:hidden">Touch to scatter · Tap to pulse</span>
+      </p>
+
+      {/* Theme toggle */}
+      <div className="absolute bottom-5 right-6 md:right-10 z-20 flex items-center gap-2" role="group" aria-label="Color theme">
+        {(["black", "white"] as const).map((t) => {
+          const active = theme === t;
+          return (
+            <button
+              key={t}
+              onClick={() => setTheme(t)}
+              aria-pressed={active}
+              aria-label={t === "black" ? "Dark theme" : "Light theme"}
+              className="w-7 h-7 border transition-colors duration-300"
+              style={{
+                backgroundColor: t === "black" ? "#0a0a0a" : "#f0f0f0",
+                borderColor: active ? "#8B5CF6" : isWhite ? "#bbb" : "#444",
+                boxShadow: active ? "inset 0 0 0 2px " + (t === "black" ? "#0a0a0a" : "#f0f0f0") + ", inset 0 0 0 3px #8B5CF6" : "none",
+              }}
+            />
+          );
+        })}
       </div>
     </div>
   );
