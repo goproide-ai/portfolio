@@ -502,12 +502,15 @@ export class ParticleStage {
     this.handlers.push([target, type, fn, opts]);
   }
 
-  private pointerAt(x: number, y: number, touch: boolean) {
+  /** `fresh`: this input can bring the pointer back after it was gone (a
+   *  press, a mouse or pen move, another finger); a finger that only drags
+   *  on cannot (see touchAt). */
+  private pointerAt(x: number, y: number, touch: boolean, fresh = true) {
     const now = performance.now();
     this.rawMouse.x = x;
     this.rawMouse.y = y;
     this.rawMouse.t = now;
-    if (!this.rawMouse.inside) this.reentry = true;
+    if (!this.rawMouse.inside && fresh) this.reentry = true;
     this.rawMouse.inside = true;
     this.mouse.touch = touch;
     if (!this.mouse.moved) {
@@ -517,6 +520,21 @@ export class ParticleStage {
       this.lastMouse.y = y;
     }
     this.mouse.moved = true;
+  }
+
+  /** the finger whose touchmoves steer the pointer */
+  private touchId = -1;
+
+  /**
+   * A finger dragging on. A swipe that turns into a scroll cancels its
+   * pointer (pointercancel, then pointerleave) while the finger stays down:
+   * the same touch goes on and must not snap the lens a second time. Only
+   * another finger taking over (the first one lifted) starts afresh.
+   */
+  private touchAt(t: Touch, ox: number, oy: number) {
+    const fresh = t.identifier !== this.touchId;
+    this.touchId = t.identifier;
+    this.pointerAt(t.clientX + ox, t.clientY + oy, true, fresh);
   }
 
   /**
@@ -540,6 +558,10 @@ export class ParticleStage {
     const passive = { passive: true } as AddEventListenerOptions;
     this.on(window, "pointermove", ((e: PointerEvent) => this.pointerAt(e.clientX, e.clientY, e.pointerType !== "mouse")) as EventListener, passive);
     this.on(window, "pointerdown", ((e: PointerEvent) => {
+      // A new touch starts where the finger lands, even while a mouse rests
+      // on the page (the pointer never left, so nothing else would snap it).
+      // (Not a second finger, nor a hovering pen that touches down.)
+      if (e.pointerType === "touch" && e.isPrimary) this.reentry = true;
       this.pointerAt(e.clientX, e.clientY, e.pointerType !== "mouse");
       this.pressStart(e, e.clientX, e.clientY);
     }) as EventListener, passive);
@@ -547,7 +569,7 @@ export class ParticleStage {
     this.on(window, "pointercancel", (() => (this.tap = null)) as EventListener, passive);
     this.on(window, "touchmove", ((e: TouchEvent) => {
       const t = e.touches[0];
-      if (t) this.pointerAt(t.clientX, t.clientY, true);
+      if (t) this.touchAt(t, 0, 0);
     }) as EventListener, passive);
     this.on(window, "touchend", (() => {
       this.rawMouse.inside = false;
@@ -769,6 +791,9 @@ export class ParticleStage {
       };
       const down = (e: PointerEvent) => {
         const r = off();
+        // (a new touch snaps, as on the page; in the frame this also covers
+        // a finger lifted after a scroll, which nothing here reports)
+        if (e.pointerType === "touch" && e.isPrimary) this.reentry = true;
         this.pointerAt(e.clientX + r.left, e.clientY + r.top, e.pointerType !== "mouse");
         this.pressStart(e, e.clientX + r.left, e.clientY + r.top);
       };
@@ -780,7 +805,7 @@ export class ParticleStage {
       const touch = (e: TouchEvent) => {
         const t = e.touches[0];
         const r = off();
-        if (t) this.pointerAt(t.clientX + r.left, t.clientY + r.top, true);
+        if (t) this.touchAt(t, r.left, r.top);
       };
       const leave = () => {
         this.rawMouse.inside = false;

@@ -24,7 +24,7 @@ const navItems = [
  */
 const CAROL_CSS = `
 @keyframes carol-bar { 0%, 100% { transform: scaleY(0.3); } 50% { transform: scaleY(1); } }
-.carol-bar { transform-origin: 50% 100%; transform: scaleY(0.25); transition: transform 0.3s ease; }
+.carol-bar { transform-box: fill-box; transform-origin: 50% 100%; transform: scaleY(0.25); transition: transform 0.3s ease; }
 .carol-toggle[aria-pressed="true"] .carol-bar { animation: carol-bar 0.9s ease-in-out infinite; }
 .carol-toggle[aria-pressed="true"] .carol-bar:nth-child(2) { animation-duration: 0.66s; animation-delay: -0.2s; }
 .carol-toggle[aria-pressed="true"] .carol-bar:nth-child(3) { animation-duration: 1.1s; animation-delay: -0.45s; }
@@ -64,11 +64,12 @@ function CarolToggle({ onSleev }: { onSleev: boolean }) {
         </g>
         {!playing && <path d="M1.5 1.5 14.5 14.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />}
       </svg>
-      <span aria-hidden="true" className={`flex h-[10px] w-[9px] shrink-0 items-end justify-between transition-opacity ${playing ? "" : "opacity-40"}`}>
-        <span className="carol-bar block h-full w-[2px] rounded-[1px] bg-current" />
-        <span className="carol-bar block h-full w-[2px] rounded-[1px] bg-current" />
-        <span className="carol-bar block h-full w-[2px] rounded-[1px] bg-current" />
-      </span>
+      {/* three level bars, drawn in SVG rather than spans: the Sleev page paints every span in the nav */}
+      <svg viewBox="0 0 9 10" width="9" height="10" aria-hidden="true" className={`shrink-0 overflow-visible transition-opacity ${playing ? "" : "opacity-40"}`}>
+        <rect className="carol-bar" x="0" width="2" height="10" rx="1" fill="currentColor" />
+        <rect className="carol-bar" x="3.5" width="2" height="10" rx="1" fill="currentColor" />
+        <rect className="carol-bar" x="7" width="2" height="10" rx="1" fill="currentColor" />
+      </svg>
     </button>
   );
 }

@@ -13,7 +13,8 @@
  * Halls, We Wish You a Merry Christmas, a ringing last chord and a breath of
  * silence). One function places the events of any time window onto any
  * BaseAudioContext, so the same code feeds the live look-ahead scheduler
- * (a 25 ms timer that keeps 150 ms queued) and an offline render.
+ * (a 25 ms timer that keeps 150 ms queued, more for a while after the main
+ * thread stalls) and an offline render.
  *
  * Every play-through gets its own small graph (instrument buses, reverb, a
  * fade). Stopping fades that graph out and drops it, so a note that is still
@@ -103,12 +104,22 @@ const BRIDGE: Partial<Record<SongId, { chord: string; meter: 3 | 4; arp: number[
 // ─── Levels ───────────────────────────────────────────────────────────────
 
 /**
- * Peak level of one note of each instrument before the mix. Balanced by
- * offline renders so the music sits in the background: the master peaks
- * near -12 dBFS with an overall RMS near -26 dBFS.
+ * Peak level of one note of each instrument before the mix, balanced on
+ * offline renders of each voice: the music box leads, guitar and bass sit
+ * 4-5 LU under it, the harmony a little further down, the bells and the
+ * hand percussion as sparkle on top.
+ *
+ * The whole loop then measures about -27 dBFS RMS (about -25 LUFS) with
+ * peaks around -10 dBFS: background music. Plucked and struck notes landing
+ * together on the downbeats give it a crest of about 17 dB, so a -12 dBFS
+ * peak and a -26 dBFS RMS cannot both hold; the levels split the
+ * difference. The loudest peak stays 3 dB under the limiter, which is only
+ * there to catch what should never happen.
  */
-const LEVEL = { box: 0.16, guitar: 0.2, bass: 0.36, bell: 0.75, shaker: 0.14, bongo: 0.2 };
-const MIX_GAIN = 0.75;
+const LEVEL = { box: 0.16, guitar: 0.22, bass: 0.25, bell: 1.05, shaker: 0.16, bongo: 0.22 };
+/** The harmony line plays this much softer than the tune it follows. */
+const HARMONY = 0.45;
+const MIX_GAIN = 0.49;
 const OUT_GAIN = 0.62;
 /** Reverb sends per bus. */
 const SEND = { lead: 0.35, guitar: 0.2, bells: 0.25, bass: 0.05, percussion: 0.12 };
@@ -117,6 +128,12 @@ const SEND = { lead: 0.35, guitar: 0.2, bells: 0.25, bass: 0.05, percussion: 0.1
 
 const TICK_MS = 25;
 const HORIZON = 0.15;
+/**
+ * After a stalled tick the horizon stretches, up to this far: the site's
+ * WebGL scenes can hold the main thread for over a second while a page
+ * changes, and notes are only ever placed from the main thread.
+ */
+const MAX_AHEAD = 3;
 /** The first note of a play-through comes this long after play() so none of it starts late. */
 const LEAD_IN = 0.1;
 /** After a stalled main thread, events later than this are dropped rather than crammed in at once. */
@@ -512,7 +529,7 @@ function playStep(a: Arranger, step: PlanStep, pass: number, last: boolean) {
       const dur = final ? RING : clock.at(note.start + note.beats) - t;
       const vel = accent(note.start, song.meter);
       a.box(t, note.midi + LEAD_UP, dur, vel, "lead", final ? 1.2 : undefined);
-      if (chorus2) a.box(t, harmonize(note.midi, chordAt(chords, note.start).symbol) + LEAD_UP, dur, vel * 0.55, "harmony");
+      if (chorus2) a.box(t, harmonize(note.midi, chordAt(chords, note.start).symbol) + LEAD_UP, dur, vel * HARMONY, "harmony");
     }
 
     if (step.song === "wish") {
@@ -800,6 +817,8 @@ export class CarolEngine {
   /** how far ahead events are placed: HORIZON, stretched for a while after a stalled tick */
   private ahead = HORIZON;
   private lastTick = 0;
+  /** events dropped because the main thread stalled past LATE (for tests) */
+  private dropped = 0;
   private title = "";
   /** where each play-through came in, for tests: context time and loop position */
   readonly entries: { at: number; pos: number }[] = [];
@@ -936,6 +955,7 @@ export class CarolEngine {
       stoppedAt: this.stoppedAt,
       until: this.until,
       ahead: this.ahead,
+      dropped: this.dropped,
       entries: this.entries.slice(),
     };
   }
@@ -946,10 +966,12 @@ export class CarolEngine {
     const now = this.ctx.currentTime;
     // A busy main thread (a long task, a slow phone) delays the ticks. After
     // a late one, look further ahead for a while so no notes are dropped,
-    // then ease back to the short horizon that keeps stops responsive.
+    // then ease back to the short horizon, which keeps few nodes waiting in
+    // the graph. (Stops never wait for placed notes: they fade the whole
+    // play-through out.)
     const gap = now - this.lastTick;
     this.lastTick = now;
-    this.ahead = gap > 0.06 && gap < 5 ? Math.min(1, Math.max(this.ahead, gap * 1.6)) : Math.max(HORIZON, this.ahead * 0.995);
+    this.ahead = gap > 0.06 && gap < 5 ? Math.min(MAX_AHEAD, Math.max(this.ahead, gap * 1.6)) : Math.max(HORIZON, this.ahead * 0.995);
     const to = now + this.ahead;
     if (to > this.until) {
       this.schedule(s, this.origin, this.until, to);
@@ -977,7 +999,10 @@ export class CarolEngine {
         if (voices && !voices.has(e.voice)) continue;
         let when = base + e.t;
         if (when < now) {
-          if (now - when > LATE) continue;
+          if (now - when > LATE) {
+            this.dropped++;
+            continue;
+          }
           when = now;
         }
         this.sound(s, e, when);

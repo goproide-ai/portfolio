@@ -45,7 +45,7 @@ const SKIP_SURFACE = "nav, [data-nosnow]";
  */
 const NO_SNOWBALL =
   "a,button,input,textarea,select,label,summary,[role=button],[contenteditable],p,li,h1,h2,h3,h4,h5,h6,[data-nosnow],nav,dialog,[role=dialog],[aria-modal=true]";
-/** The canvas's z-index: fixed things stacked higher cover the snow. */
+/** The canvas's z-index: positioned things stacked higher cover the snow. */
 const SNOW_Z = 15;
 /**
  * Milliseconds per query for measuring new headings. A glyph seen for the
@@ -93,13 +93,20 @@ function cased(text: string, tt: string) {
 const CJK = /[㐀-䶿一-鿿가-힣豈-﫿]/g;
 
 /**
- * Text for measuring with every Hangul syllable read as 가 and every CJK
- * ideograph as 国. Each script fills one design box and tops out within a
- * pixel or two (the snow bridges the odd lower one), while measuring each
- * new syllable would cost a font fallback lookup, up to milliseconds apiece.
+ * Text for measuring. CJK ideographs fill one design box and top out
+ * within a pixel or two, so each is read as 国. Hangul syllables do not
+ * (고 tops out about 0.08 em under 가): the initial, the vowel and whether
+ * there is a final move the top, while which final it is hardly matters
+ * (within the 0.035 em measureLines allows). So each is read as the
+ * syllable with its initial and vowel and ㄱ for any final: at most 798
+ * for a font to measure, not 11,172, each new one a font fallback lookup.
  */
 function sampled(text: string) {
-  return text.replace(CJK, (c) => (c >= "가" && c <= "힣" ? "가" : "国"));
+  return text.replace(CJK, (c) => {
+    const i = c.charCodeAt(0) - 0xac00;
+    if (i < 0 || i > 11171) return "国";
+    return String.fromCharCode(0xac00 + i - (i % 28) + (i % 28 ? 1 : 0));
+  });
 }
 
 function clamp(v: number, a: number, b: number) {
@@ -872,6 +879,7 @@ export class SnowScene {
     window.addEventListener("pointerup", this.onUp, o);
     window.addEventListener("pointercancel", this.onCancel, o);
     window.addEventListener("scroll", this.onScroll, o);
+    document.addEventListener("scroll", this.onInnerScroll, { passive: true, capture: true });
     window.addEventListener("resize", this.onResize, o);
     window.addEventListener("blur", this.onBlur, o);
     document.addEventListener("visibilitychange", this.onVisibility, o);
@@ -894,6 +902,7 @@ export class SnowScene {
     window.removeEventListener("pointerup", this.onUp);
     window.removeEventListener("pointercancel", this.onCancel);
     window.removeEventListener("scroll", this.onScroll);
+    document.removeEventListener("scroll", this.onInnerScroll, { capture: true });
     window.removeEventListener("resize", this.onResize);
     window.removeEventListener("blur", this.onBlur);
     document.removeEventListener("visibilitychange", this.onVisibility);
@@ -970,14 +979,16 @@ export class SnowScene {
   };
 
   /**
-   * Inside something fixed or sticky that is stacked above the canvas (the
-   * navigation bar, a lightbox): a snowball gathered there would be hidden
-   * under it.
+   * Inside something positioned and stacked above the canvas (the
+   * navigation bar, a lightbox, the Home controls): a snowball gathered
+   * there would be hidden under it. A z-index is taken at its word; one
+   * that a lower stacking context keeps under the snow only costs a
+   * snowball.
    */
   private overSnow(el: Element) {
     for (let e: Element | null = el; e && e !== document.body; e = e.parentElement) {
       const cs = getComputedStyle(e);
-      if ((cs.position === "fixed" || cs.position === "sticky") && parseInt(cs.zIndex, 10) > SNOW_Z) return true;
+      if (cs.position !== "static" && parseInt(cs.zIndex, 10) > SNOW_Z) return true;
     }
     return false;
   }
@@ -1082,6 +1093,19 @@ export class SnowScene {
 
   private onScroll = () => {
     if (this.reduced && this.live) this.scheduleStatic(-1);
+  };
+
+  /**
+   * A scroller inside the page (a carousel) moved its caps with it; scroll
+   * events from it do not bubble, so they are caught on the way down.
+   */
+  private onInnerScroll = (e: Event) => {
+    const t = e.target;
+    // the page's own scroll comes from the document: onScroll's
+    if (!this.live || !(t instanceof Element)) return;
+    if (!this.surfaces.some((s) => t.contains(s.el))) return;
+    if (this.reduced) this.scheduleStatic(60);
+    else this.nextQuery = Math.min(this.nextQuery, performance.now() + 60);
   };
 
   private onResize = () => {
