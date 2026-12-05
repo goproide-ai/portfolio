@@ -43,6 +43,10 @@ export interface SimUniforms {
   part: [number, number, number, number];
   /** where the parting centres: the pointer itself, not the eased `mouse` */
   partAt: [number, number];
+  /** the parting's push (px) in scene A, B; its side push share in scene A, B */
+  partX: [number, number, number, number];
+  /** the pointer's own velocity, lightly smoothed (px/s), for the parting */
+  partVel: [number, number];
   teleport: boolean;
 }
 
@@ -362,6 +366,8 @@ export class GLParticles {
     gl.uniform4f(L("uOrbit"), u.orbit[0], u.orbit[1], u.orbit[2], u.orbit[3]);
     gl.uniform4f(L("uPart"), u.part[0], u.part[1], u.part[2], u.part[3]);
     gl.uniform2f(L("uPartAt"), u.partAt[0], u.partAt[1]);
+    gl.uniform4f(L("uPartX"), u.partX[0], u.partX[1], u.partX[2], u.partX[3]);
+    gl.uniform2f(L("uPartVel"), u.partVel[0], u.partVel[1]);
     gl.uniform1f(L("uTeleport"), u.teleport ? 1 : 0);
 
     gl.activeTexture(gl.TEXTURE0);

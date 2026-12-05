@@ -71,6 +71,21 @@ const AIR = 1.5;
  */
 const DAMP_EARLY = 0.007;
 const DAMP_TAU = 0.002;
+/** Seconds after a re-struck tine's strike when its start phase is judged (see CarolEngine.strikePhases()). */
+const STRIKE_CHECK = [0.005, 0.02, 0.045];
+/**
+ * When a re-struck tine still rings into the next note of its line, that note's onset is judged too: at
+ * these seconds after its strike, and only where it comes out more than NEXT_SLACK (3 dB, as the natural
+ * log of a power ratio) below a fresh strike, as the two beat whatever the phase (see
+ * CarolEngine.strikePhases()).
+ */
+const NEXT_CHECK = [0.004, 0.008];
+const NEXT_SLACK = 0.69;
+/**
+ * How long the ear listens to a music box note at once: the sigma of a Gaussian window as wide as a
+ * critical band around 1 kHz. Two notes a step or so apart fall in one band, and beat.
+ */
+const EAR = 0.002;
 
 /** Open-chord voicings, low string to high, as MIDI notes (fret shapes alongside). */
 const VOICING: Record<string, number[]> = {
@@ -181,6 +196,10 @@ interface Ev {
   rel?: number;
   /** box: seconds after the strike when the release starts, if that comes before the written length is up (see Arranger.finish()) */
   damp?: number;
+  /** box, struck again while its tine still rings: the strike before it at this pitch (see Arranger.finish()) */
+  prev?: Ev;
+  /** box, struck again: the next note of its line, at another pitch, which it rings into (see Arranger.finish()) */
+  after?: Ev;
   /** strum/bass: the last chord, which rings on */
   long?: boolean;
   /** strum/bass: keeps its written length instead of ringing on to the next stroke */
@@ -398,26 +417,39 @@ class Arranger {
     const ev = this.events;
 
     // Music box releases. A tine that is struck again has to be silent by
-    // then. Every strike starts its partials at phase 0, so against the old
-    // ones they land in whatever phase the spacing happens to give, and two
-    // copies of one sine can cancel each other out for tens of milliseconds.
-    // Letting the old note fade only from the new strike on (over 35 ms)
-    // left it at three quarters of its level 10 ms in, and a quarter of the
-    // repeated notes lost 6-13 dB of their attack. So, like the damper of a
-    // real music box, the old note is damped DAMP_EARLY before the new
-    // strike, which finds it 30 dB down: the new note starts from silence,
-    // exactly as a fresh one does. (Starting the new partials in phase with
-    // the old ones was measured too: nothing cancels, but the two add up to
-    // 2-7 dB more than a fresh strike.) A note before a breath rings on;
-    // everything else overlaps its neighbour a little.
+    // then: two copies of one sine cancel each other out wherever their
+    // phases oppose, and an old note left to fade from the new strike on
+    // (over 35 ms) was still at three quarters of its level 10 ms in, so a
+    // quarter of the repeated notes lost 6-13 dB of their attack. Like the
+    // damper of a real music box, the old note is damped DAMP_EARLY before
+    // the new strike, which finds the tine 30 dB down. The room still rings,
+    // though: the reverb's echo of the earlier strikes at that pitch, which
+    // differs between the ears, was measured at up to almost the level of
+    // the new strike's fundamental in one ear, and with every strike
+    // starting its partials at phase 0 some repeated notes still lost 7-13
+    // dB of their attack in one ear. So the new note learns which strike
+    // came before it at its pitch (prev), and starts each partial in the
+    // phase that keeps it closest to a fresh strike against that echo (see
+    // CarolEngine.strikePhases()): 10 ms in, no repeat then comes out more
+    // than 2 dB below a fresh strike in either ear, though one phase has to
+    // serve both ears, and a few come out up to 4 dB louder in one of them.
+    // That phase also decides where the tine, still ringing, beats against
+    // the next note of its line (after) when that one is a step or so away;
+    // chosen for the repeat alone, it dropped some of those notes' first
+    // milliseconds into a trough of the beat, 20-30 dB down in one ear, so
+    // their onsets have a say in it too.
+    // A note before a breath rings on; everything else overlaps its
+    // neighbour a little.
     for (const voice of ["lead", "harmony"] as const) {
       const line = ev.filter((e) => e.voice === voice).sort(byTime);
       line.forEach((e, i) => {
-        if (e.rel !== undefined) return;
         const next = line[i + 1];
+        if (e.prev && next && next.midi !== e.midi) e.after = next;
+        if (e.rel !== undefined) return;
         if (next && next.midi === e.midi) {
           e.rel = DAMP_TAU;
           e.damp = Math.min(e.dur, next.t - e.t - DAMP_EARLY);
+          next.prev = e;
         } else if (!next || next.t - (e.t + e.dur) > 0.2) e.rel = 0.5;
         else e.rel = 0.2;
       });
@@ -629,6 +661,114 @@ export function medleyInfo() {
 const RATIOS = [1, 2, 3, 4.16];
 const PARTIALS = [1, 0.3, 0.12, 0.06];
 
+/**
+ * Partial k of a music box note, in seconds after its strike: how fast it decays (tau), how fast it dies
+ * away once its release starts at `end` (rel), and when it is gone (stop). This is what box() schedules.
+ */
+function tine(e: Ev, k: number) {
+  const tau = (1.45 * Math.pow(2, -(e.midi - 72) / 18)) / (1 + 1.3 * k);
+  const rel = Math.min(e.rel ?? 0.2, tau);
+  const end = Math.max(e.damp ?? e.dur, 0.03);
+  return { tau, rel, end, stop: Math.max(0.05, Math.min(7 * tau, end + 7 * rel)) };
+}
+
+/** Its level t seconds after the strike, as a fraction of the peak. */
+function tineLevel(s: ReturnType<typeof tine>, t: number): number {
+  if (t < 0 || t >= s.stop) return 0;
+  if (t < 0.002) return t / 0.002;
+  if (t < s.end) return Math.exp(-(t - 0.002) / s.tau);
+  return Math.exp(-(s.end - 0.002) / s.tau - (t - s.end) / s.rel);
+}
+
+/**
+ * What partial k of music box notes at one pitch sends to each ear, for each [note, t] asked: t seconds
+ * after that note's strike, its own sound and the reverb's echo of it so far, as [re, im] for the left
+ * and then the right ear, in the note's own phase. The lead bus's low-pass, the pan and the level are
+ * left out, as notes at one pitch share them. Each echo sums the impulse response against the partial's
+ * level; between the 2 ms strike and the release every note at the pitch dies away at the same rate, so
+ * that stretch of all of them comes out of one pass over the impulse response, and only the strike and
+ * the release are summed sample by sample.
+ */
+function sounding(asks: [Ev, number][], k: number, ir: Float32Array[], sr: number): number[][] {
+  const [L, R] = ir;
+  const w = (2 * Math.PI * hz(asks[0][0].midi) * RATIOS[k]) / sr;
+  const cw = Math.cos(w);
+  const sw = Math.sin(w);
+  const { tau } = tine(asks[0][0], k);
+  // the first sample of the impulse response to meet the note less than u seconds after its strike
+  const edge = (t: number, u: number) => Math.min(L.length, Math.max(0, Math.floor((t - u) * sr) + 1));
+  // samples lo..hi-1 of the impulse response against the level g, which becomes g * ratio + step a sample
+  const sweep = (sum: number[], lo: number, hi: number, g: number, ratio: number, step: number) => {
+    let c = Math.cos(w * lo);
+    let q = -Math.sin(w * lo);
+    for (let i = lo; i < hi; i++) {
+      sum[0] += L[i] * g * c;
+      sum[1] += L[i] * g * q;
+      sum[2] += R[i] * g * c;
+      sum[3] += R[i] * g * q;
+      const c2 = c * cw + q * sw;
+      q = q * cw - c * sw;
+      c = c2;
+      g = g * ratio + step;
+    }
+  };
+  const sums = asks.map(([n, t]) => {
+    const s = tine(n, k);
+    const sum = [0, 0, 0, 0];
+    // the 2 ms strike, a ramp the impulse response meets backwards
+    const a = edge(t, 0.002);
+    sweep(sum, a, edge(t, 0), (t - a / sr) / 0.002, 1, -1 / (0.002 * sr));
+    // the release, which it meets backwards too: up from where the oscillator stops
+    const b = edge(t, s.stop);
+    const g = Math.exp(-(s.end - 0.002) / s.tau - (t - b / sr - s.end) / s.rel);
+    sweep(sum, b, edge(t, Math.min(s.end, s.stop)), g, Math.exp(1 / (sr * s.rel)), 0);
+    return sum;
+  });
+  // Between the strike and the release, sample i of the impulse response meets the level
+  // exp(-(t - 0.002) / tau) exp(i / (sr tau)), so with z = exp(1 / (sr tau) - j w) that stretch of each
+  // echo is exp(-(t - 0.002) / tau) times the difference of a running sum of h[i] z^i at its two ends.
+  const spans = asks.map(([n, t]) => {
+    const s = tine(n, k);
+    return [edge(t, Math.min(s.end, s.stop)), edge(t, 0.002)];
+  });
+  const marks = [...new Set(spans.flat())].sort((a, b) => a - b);
+  const run = new Map<number, number[]>();
+  const grow = Math.exp(1 / (sr * tau));
+  const zc = grow * cw;
+  const zs = -grow * sw;
+  let c = 1;
+  let q = 0;
+  let lr = 0;
+  let li = 0;
+  let rr = 0;
+  let ri = 0;
+  let i = 0;
+  for (const m of marks) {
+    for (; i < m; i++) {
+      lr += L[i] * c;
+      li += L[i] * q;
+      rr += R[i] * c;
+      ri += R[i] * q;
+      const c2 = c * zc - q * zs;
+      q = c * zs + q * zc;
+      c = c2;
+    }
+    run.set(m, [lr, li, rr, ri]);
+  }
+  return asks.map(([n, t], j) => {
+    const [a, b] = spans[j];
+    const sum = sums[j];
+    if (b > a) {
+      const scale = Math.exp(-(t - 0.002) / tau);
+      const lo = run.get(a)!;
+      const hi = run.get(b)!;
+      for (let x = 0; x < 4; x++) sum[x] += scale * (hi[x] - lo[x]);
+    }
+    const g = tineLevel(tine(n, k), t);
+    return [n.vel * (g + SEND.lead * sum[0]), n.vel * SEND.lead * sum[1], n.vel * (g + SEND.lead * sum[2]), n.vel * SEND.lead * sum[3]];
+  });
+}
+
 function panner(ctx: BaseAudioContext, pan: number): AudioNode {
   // very old Safari has no StereoPannerNode: it just stays centred there
   if (typeof ctx.createStereoPanner !== "function") return ctx.createGain();
@@ -833,6 +973,8 @@ export class CarolEngine {
   private readonly ir: AudioBuffer;
   private readonly noise: AudioBuffer;
   private readonly plucks = new Map<number, AudioBuffer>();
+  /** start phases of re-struck tines, worked out once per context (the impulse response depends on its sample rate) */
+  private readonly strikes = new Map<Ev, number[]>();
   private session: Session | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   /** context time of the top of the loop for the current play-through */
@@ -1119,14 +1261,110 @@ export class CarolEngine {
     }
   }
 
+  /**
+   * The phase each partial of a re-struck tine starts in (see Arranger.finish()). At each instant of
+   * STRIKE_CHECK, in each ear, the earlier strikes at its pitch as the room still echoes them (each in
+   * the phase it started in) are set against the new note's own sound; the phase that keeps the new note
+   * closest overall to the same note struck fresh wins, a level off by some factor counting the same
+   * whether it is too loud or too quiet. If the tine still rings when the next note of its line starts
+   * (after), the phase also sets where the two beat, so that note's onset is judged as well (NEXT_CHECK).
+   */
+  private strikePhases(e: Ev): number[] {
+    const known = this.strikes.get(e);
+    if (known) return known;
+    const sr = this.ctx.sampleRate;
+    const ir = [this.ir.getChannelData(0), this.ir.getChannelData(1)];
+    // the new note, then the strikes before it at this pitch that the room still echoes
+    const notes = [e];
+    for (let n = e.prev; n && e.t - n.t < this.ir.duration; n = n.prev) notes.push(n);
+    const x = e.after;
+    // seconds after the new strike: its own attack, then the next note's
+    const instants = x ? [...STRIKE_CHECK, ...NEXT_CHECK.map((t) => x.t - e.t + t)] : STRIKE_CHECK;
+    const asks: [Ev, number][] = [];
+    for (const t of instants) for (const n of notes) asks.push([n, e.t - n.t + t]);
+    const phases: number[] = [];
+    for (let k = 0; k < RATIOS.length && hz(e.midi) * RATIOS[k] <= sr * 0.45; k++) {
+      const w = 2 * Math.PI * hz(e.midi) * RATIOS[k];
+      // how far each earlier strike's partial runs ahead of the new one's
+      const ahead = notes.map((n) => (n === e ? 0 : w * (e.t - n.t) + (n.prev ? this.strikePhases(n)[k] : 0)));
+      const heard = sounding(asks, k, ir, sr);
+      // At each instant, ear by ear: the new note's part (a), which the phase turns, and the earlier
+      // strikes' (b), in the new note's own phase.
+      const parts = instants.map((_, i) => {
+        const a = heard[i * notes.length];
+        const b = [0, 0, 0, 0];
+        for (let m = 1; m < notes.length; m++) {
+          const h = heard[i * notes.length + m];
+          const c = Math.cos(ahead[m]);
+          const q = Math.sin(ahead[m]);
+          for (let y = 0; y < 4; y += 2) {
+            b[y] += h[y] * c - h[y + 1] * q;
+            b[y + 1] += h[y] * q + h[y + 1] * c;
+          }
+        }
+        return [a, b];
+      });
+      // Each term is one ear at one instant, [a, b, f]: there the phase p gives the level |a e^(jp) + b|,
+      // where a fresh strike gives |f|. The new note against itself struck fresh...
+      const own: number[][][] = [];
+      for (let i = 0; i < STRIKE_CHECK.length; i++) {
+        const [a, b] = parts[i];
+        for (let y = 0; y < 4; y += 2) own.push([a.slice(y, y + 2), b.slice(y, y + 2), a.slice(y, y + 2)]);
+      }
+      // ...and the note after it, which starts while this one rings and hears it through the ear's band
+      // at its own pitch, turning against it at the difference of the two frequencies.
+      const next: number[][][] = [];
+      const wx = x ? 2 * Math.PI * hz(x.midi) * RATIOS[k] : 0;
+      if (x && wx <= 2 * Math.PI * sr * 0.45) {
+        const fresh = sounding(NEXT_CHECK.map((t): [Ev, number] => [x, t]), k, ir, sr);
+        const band = Math.exp(-(((w - wx) * EAR) ** 2) / 2);
+        NEXT_CHECK.forEach((t, i) => {
+          const [a, b] = parts[STRIKE_CHECK.length + i];
+          const turn = w * (x.t - e.t) + (w - wx) * t;
+          const c = band * Math.cos(turn);
+          const q = band * Math.sin(turn);
+          const f = fresh[i];
+          for (let y = 0; y < 4; y += 2) {
+            const at = [a[y] * c - a[y + 1] * q, a[y] * q + a[y + 1] * c];
+            const bt = [f[y] + b[y] * c - b[y + 1] * q, f[y + 1] + b[y] * q + b[y + 1] * c];
+            next.push([at, bt, f.slice(y, y + 2)]);
+          }
+        });
+      }
+      // a term's level at the phase whose cosine and sine are c and q: the log of its power over a fresh strike's
+      const level = ([a, b, f]: number[][], c: number, q: number) => {
+        const re = a[0] * c - a[1] * q + b[0];
+        const im = a[0] * q + a[1] * c + b[1];
+        return Math.log((re * re + im * im) / (f[0] * f[0] + f[1] * f[1]));
+      };
+      // the phase with the least sum of squared levels, the next note's counted only past NEXT_SLACK down
+      let best = 0;
+      let least = Infinity;
+      for (let step = 0; step < 72; step++) {
+        const phi = (step * Math.PI) / 36;
+        const c = Math.cos(phi);
+        const q = Math.sin(phi);
+        let cost = 0;
+        for (const term of own) cost += level(term, c, q) ** 2;
+        for (const term of next) cost += Math.min(0, level(term, c, q) + NEXT_SLACK) ** 2;
+        if (cost < least) {
+          least = cost;
+          best = phi;
+        }
+      }
+      phases.push(best);
+    }
+    this.strikes.set(e, phases);
+    return phases;
+  }
+
   /** A music box tine: a 2 ms strike, then each partial dies away, the upper ones (and higher notes) sooner. */
   private box(s: Session, e: Ev, at: number) {
     const ctx = this.ctx;
     const f = hz(e.midi);
-    const tau0 = 1.45 * Math.pow(2, -(e.midi - 72) / 18);
     const level = LEVEL.box * e.vel;
     const end = at + Math.max(e.damp ?? e.dur, 0.03);
-    const rel = e.rel ?? 0.2;
+    const phases = e.prev ? this.strikePhases(e) : null;
     // a tiny stereo spread by pitch, like the comb of a music box
     const out = panner(ctx, clamp((e.midi - 81) / 36, -0.22, 0.22));
     out.connect(s.bus.lead);
@@ -1134,19 +1372,21 @@ export class CarolEngine {
     for (let k = 0; k < RATIOS.length; k++) {
       const fk = f * RATIOS[k];
       if (fk > ctx.sampleRate * 0.45) break;
-      const tau = tau0 / (1 + 1.3 * k);
-      const relk = Math.min(rel, tau);
+      const { tau, rel } = tine(e, k);
       const g = ctx.createGain();
       const p = g.gain;
+      // a re-struck partial runs up to its phase in silence (a GainNode passes everything until told otherwise)
+      const start = phases ? at - phases[k] / (2 * Math.PI * fk) : at;
+      if (start < at) p.setValueAtTime(0, start);
       p.setValueAtTime(0, at);
       p.linearRampToValueAtTime(level * PARTIALS[k], at + 0.002);
       p.setTargetAtTime(0, at + 0.002, tau);
-      p.setTargetAtTime(0, end, relk);
+      p.setTargetAtTime(0, end, rel);
       const osc = ctx.createOscillator();
       osc.frequency.value = fk;
       osc.connect(g).connect(out);
-      osc.start(at);
-      osc.stop(Math.max(at + 0.05, Math.min(at + 7 * tau, end + 7 * relk)));
+      osc.start(start);
+      osc.stop(Math.max(at + 0.05, Math.min(at + 7 * tau, end + 7 * rel)));
       live++;
       osc.onended = () => {
         osc.disconnect();

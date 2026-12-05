@@ -33,9 +33,14 @@ export default function HomeParticles({ nameRef, menuRef, hoverRef, onReady, onL
     // Same for the index words: their phone size is a third of the desktop one.
     let indexSigma = 4;
     // A mouse or pen passing through the name parts the letters (as the first
-    // hero did). Its reach follows the viewport like that one did, and shrinks
-    // with the type on phones, where the name is a third of the size.
+    // hero did). On a desktop its reach follows the viewport exactly like that
+    // one did, with the same push at every width (that hero's push did not
+    // grow with its reach), and a quick pointer moves the letters in its path
+    // aside rather than on ahead. On a phone, where the name is a third of the
+    // size, the reach and push shrink with the type.
     let nameReach = 170;
+    let namePush = 172.8;
+    let nameSide = 0.6;
     // The display face is only used here; arriving from another page it may
     // still be loading. Builds wait for it a little; if it lands later the
     // letters are redrawn in place (same particles).
@@ -83,7 +88,17 @@ export default function HomeParticles({ nameRef, menuRef, hoverRef, onReady, onL
             if (el) {
               const fs = parseFloat(getComputedStyle(el).fontSize) || 136;
               nameSigma = Math.min(15, fs * 0.11);
-              nameReach = Math.min(220, Math.max(120, c.w * 0.12)) * Math.min(1, Math.max(0.3, fs / 136));
+              const reach = Math.min(220, Math.max(120, c.w * 0.12));
+              if (c.mobile || c.w < 768) {
+                nameReach = reach * Math.min(1, Math.max(0.3, fs / 136));
+                namePush = nameReach;
+                nameSide = 0;
+              } else {
+                nameReach = reach;
+                // (what the reach at 1440 px pushes with, at every width)
+                namePush = 172.8;
+                nameSide = 0.6;
+              }
               if (!(await fontsFor(el))) stale = true;
             }
             const m = el && elementTextMask(el, "page", { pad: 12 });
@@ -139,7 +154,7 @@ export default function HomeParticles({ nameRef, menuRef, hoverRef, onReady, onL
         const inIndex = !!mr && mr.top < f.h * 0.62;
         f.setScene(inIndex ? 1 : 0);
         // Scrolling away blows the name apart before it regroups below.
-        f.params(0, { reveal: 0.62 * (1 - clamp01(f.scrollY / (f.h * 0.55))), sigma: nameSigma, partRadius: nameReach });
+        f.params(0, { reveal: 0.62 * (1 - clamp01(f.scrollY / (f.h * 0.55))), sigma: nameSigma, partRadius: nameReach, partPush: namePush, partSide: nameSide });
         f.params(1, { sigma: indexSigma });
 
         const els = words();
