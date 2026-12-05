@@ -1,5 +1,5 @@
 import Image from "next/image";
-import ParticleField from "@/components/ParticleField";
+import ActivitiesParticles from "@/components/particles/scenes/ActivitiesParticles";
 
 type RecentLecture = {
   date: string;
@@ -38,12 +38,12 @@ const recentLectures: RecentLecture[] = [
 export default function AIDesign() {
   return (
     <div className="relative min-h-screen overflow-hidden">
-      <ParticleField pattern="grid" hue={0.45} density={720} />
+      <ActivitiesParticles />
 
       <div className="relative z-10 py-20 px-6">
         <div className="max-w-6xl mx-auto">
           {/* Header */}
-          <div className="mb-16">
+          <div data-pscene="hero" className="mb-16">
             <p className="font-mono text-xs tracking-[0.3em] text-[#8B5CF6] uppercase mb-4">Design + AI + Education</p>
             <h1 className="text-4xl md:text-5xl font-light tracking-tight mb-4">
               <span className="gradient-text">Activities</span>
@@ -56,7 +56,7 @@ export default function AIDesign() {
           </div>
 
           {/* Advisory & Jury */}
-          <section className="mb-16">
+          <section data-pscene="network" className="mb-16">
             <h2 className="font-mono text-xs tracking-[0.3em] text-[#38BDF8] uppercase mb-8 gradient-border-b pb-2">
               Advisory & Jury
             </h2>
@@ -83,7 +83,7 @@ export default function AIDesign() {
           </section>
 
           {/* Lectures & Workshops */}
-          <section className="mb-16">
+          <section data-pscene="poster" className="mb-16">
             <h2 className="font-mono text-xs tracking-[0.3em] text-[#38BDF8] uppercase mb-8 gradient-border-b pb-2">
               Lectures & Workshops
             </h2>
@@ -158,7 +158,7 @@ export default function AIDesign() {
           </section>
 
           {/* Philosophy */}
-          <section className="py-16 border-t border-[#1a1a1a]">
+          <section data-pscene="beyond" className="py-16 border-t border-[#1a1a1a]">
             <div className="max-w-3xl">
               <blockquote className="text-xl md:text-2xl font-light text-[#ccc] leading-relaxed mb-8">
                 &ldquo;A designer who thrives in the era of AI&rdquo;

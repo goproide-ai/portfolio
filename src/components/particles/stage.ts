@@ -1,0 +1,1193 @@
+/**
+ * ParticleStage: owns the WebGL particle engine for the whole site and runs
+ * one page configuration at a time. Pages describe *what* the particles
+ * mean (scenes made of shapes) and steer them per frame; the stage handles
+ * input, the cursor lens, scene morphs, theme, quality and lifecycle.
+ */
+
+import { GLParticles, TEX_W } from "./engine";
+import { TextOcclusion } from "./readability";
+import { buildScene, writePart, type BuiltScene, type Part } from "./shapes";
+
+export type Layer = "back" | "front";
+
+export interface SceneParams {
+  /** base pull toward the shape, 0..1 */
+  reveal: number;
+  /** pull inside the cursor lens, 0..1 */
+  lens: number;
+  /** diffusion noise around targets, px */
+  sigma: number;
+  /** how much the lens removes the diffusion noise, 0..1 */
+  sharpen: number;
+}
+
+export interface BuildCtx {
+  w: number;
+  h: number;
+  count: number;
+  mobile: boolean;
+}
+
+export interface SceneDef extends Partial<SceneParams> {
+  id: string;
+  parts: (ctx: BuildCtx) => Part[] | Promise<Part[]>;
+}
+
+export interface MouseState {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  /** 0..1, eases in/out as the pointer enters/leaves */
+  on: number;
+  present: boolean;
+  touch: boolean;
+  /** seconds since the last pointer movement */
+  idle: number;
+  /** true once the visitor has moved a pointer at all */
+  moved: boolean;
+}
+
+export interface FrameCtl {
+  readonly t: number;
+  readonly dt: number;
+  readonly w: number;
+  readonly h: number;
+  readonly scrollY: number;
+  readonly scrollVel: number;
+  readonly mouse: Readonly<MouseState>;
+  readonly mobile: boolean;
+  readonly reduced: boolean;
+  readonly light: boolean;
+  readonly ready: boolean;
+  readonly scene: number;
+  setScene(i: number): void;
+  params(i: number, p: Partial<SceneParams>): void;
+  gate(g: number, base: number, lens?: number): void;
+  glow(g: number, v: number): void;
+  readonly joints: Float32Array;
+  flash(hold?: number): void;
+  pulse(x: number, y: number, strength?: number): void;
+  /** a bright scan bar sweeping over revealed shapes: x, width, strength */
+  scan(x: number, width: number, strength: number): void;
+  /** swap one part of one scene in place */
+  replace(scene: number, part: number, p: Part): void;
+  /**
+   * Render as dark ink (true) or as light (false) regardless of the site
+   * theme, e.g. to follow the background of an embedded page; null resets.
+   * Switches fade through transparent.
+   */
+  ink(v: boolean | null): void;
+}
+
+export interface PageConfig {
+  key: string;
+  layer?: Layer;
+  hue?: number;
+  /** 0 wake, 1 scatter, 2 orbit */
+  mouseMode?: 0 | 1 | 2;
+  mouseRadius?: number;
+  /** flow field: scale (1/px), speed, strength */
+  flow?: [number, number, number];
+  size?: number;
+  streak?: number;
+  freeAlpha?: number;
+  shapeAlpha?: number;
+  /** cursor lens radius in px */
+  lens?: number;
+  /** how long the lens trail lingers, seconds */
+  memory?: number;
+  /** an autonomous lens drifts while the pointer is idle */
+  wander?: boolean;
+  /** a click briefly completes every shape */
+  clickFlash?: boolean;
+  /** particle alpha over page text, 0..1 (1 = no dimming) */
+  textDim?: number;
+  /** render as dark ink regardless of the site theme (light pages) */
+  ink?: boolean;
+  scenes: SceneDef[];
+  /** CPU overlay drawing connections */
+  network?: "neural" | "magnet";
+  /** scroll/pointer source other than the main window (same-origin iframe) */
+  frame?: () => HTMLIFrameElement | null;
+  /** first appearance: sweep-in from left to right across [x0, x1] */
+  intro?: () => { x0: number; x1: number; hold?: number } | null;
+  onFrame?: (f: FrameCtl) => void;
+  onReady?: () => void;
+}
+
+const DEFAULTS: Required<
+  Pick<PageConfig, "layer" | "hue" | "mouseMode" | "mouseRadius" | "flow" | "size" | "streak" | "freeAlpha" | "shapeAlpha" | "lens" | "memory" | "wander" | "clickFlash" | "textDim">
+> = {
+  layer: "back",
+  hue: 0.3,
+  mouseMode: 0,
+  mouseRadius: 150,
+  flow: [0.0016, 0.07, 190],
+  size: 1.6,
+  streak: 0.022,
+  freeAlpha: 0.42,
+  shapeAlpha: 0.75,
+  lens: 190,
+  memory: 0.9,
+  wander: true,
+  clickFlash: true,
+  textDim: 0.3,
+};
+
+const AMBIENT: PageConfig = { key: "__ambient", scenes: [] };
+
+/** Particle counts per quality tier (multiples of the texture width). */
+const TIERS = [12288, 20480, 32768, 49152, 73728, 98304, 131072];
+
+function clamp(v: number, a: number, b: number) {
+  return v < a ? a : v > b ? b : v;
+}
+
+class Mixer {
+  a = 0;
+  b = 0;
+  mix = 0;
+  busy = false;
+  dur = 1.7;
+  reset(i: number) {
+    this.a = this.b = i;
+    this.mix = 0;
+    this.busy = false;
+  }
+  get target() {
+    return this.busy ? this.b : this.a;
+  }
+  request(i: number) {
+    if (!this.busy) {
+      if (i === this.a) return;
+      this.b = i;
+      this.mix = 0;
+      this.busy = true;
+      return;
+    }
+    if (i === this.b) return;
+    if (i === this.a) {
+      // Reverse the running morph.
+      this.a = this.b;
+      this.b = i;
+      this.mix = 1 - this.mix;
+      return;
+    }
+    if (this.mix > 0.5) {
+      this.a = this.b;
+      this.mix = 0;
+    }
+    this.b = i;
+  }
+  step(dt: number) {
+    if (!this.busy) return;
+    this.mix += dt / this.dur;
+    if (this.mix >= 1) {
+      this.a = this.b;
+      this.mix = 0;
+      this.busy = false;
+    }
+  }
+}
+
+/* ------------------------------------------------------- network overlay */
+
+interface Node {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  ph: number;
+  act: number;
+}
+
+interface Signal {
+  from: number; // -1 = cursor
+  to: number;
+  fx: number;
+  fy: number;
+  t: number;
+  len: number;
+  depth: number;
+}
+
+class NetLayer {
+  nodes: Node[] = [];
+  signals: Signal[] = [];
+  spawn = 0;
+  mode: "neural" | "magnet" | null = null;
+  private ctx: CanvasRenderingContext2D | null;
+  private w = 1;
+  private h = 1;
+  private dpr = 1;
+  constructor(readonly canvas: HTMLCanvasElement) {
+    this.ctx = canvas.getContext("2d");
+  }
+  resize(w: number, h: number, dpr: number) {
+    this.w = w;
+    this.h = h;
+    this.dpr = dpr;
+    this.canvas.width = Math.round(w * dpr);
+    this.canvas.height = Math.round(h * dpr);
+  }
+  setMode(mode: "neural" | "magnet" | null, mobile: boolean) {
+    this.mode = mode;
+    this.signals = [];
+    const n = mode === "neural" ? (mobile ? 34 : 72) : mode === "magnet" ? (mobile ? 26 : 52) : 0;
+    this.nodes = Array.from({ length: n }, () => ({
+      x: Math.random() * this.w,
+      y: Math.random() * this.h,
+      vx: 0,
+      vy: 0,
+      ph: Math.random() * 100,
+      act: 0,
+    }));
+    this.clear();
+  }
+  clear() {
+    this.ctx?.clearRect(0, 0, this.canvas.width, this.canvas.height);
+  }
+  step(t: number, dt: number, m: MouseState, light: boolean, reduced: boolean, fade: number) {
+    const ctx = this.ctx;
+    if (!ctx || !this.mode) return;
+    const { w, h } = this;
+    const nodes = this.nodes;
+    const on = m.on * (m.present ? 1 : 0);
+    const mx = m.x;
+    const my = m.y;
+    const magnet = this.mode === "magnet";
+    const ring = Math.min(140, Math.max(80, w * 0.08));
+
+    if (!reduced) {
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const ax = Math.sin(t * 0.21 + n.ph) * 9 + Math.cos(t * 0.13 + n.ph * 1.7) * 7;
+        const ay = Math.cos(t * 0.17 + n.ph * 0.6) * 9 + Math.sin(t * 0.11 + n.ph * 2.3) * 7;
+        n.vx += (ax - n.vx) * dt * 0.8;
+        n.vy += (ay - n.vy) * dt * 0.8;
+        if (magnet && on > 0.02) {
+          const dx = mx - n.x;
+          const dy = my - n.y;
+          const d = Math.hypot(dx, dy) + 0.001;
+          const r = ring * (0.75 + 0.5 * ((n.ph * 7.3) % 1));
+          const pull = (d - r) * 3.2;
+          n.vx += ((dx / d) * pull + (-dy / d) * 120) * dt * on;
+          n.vy += ((dy / d) * pull + (dx / d) * 120) * dt * on;
+          n.vx *= 1 - dt * 1.6;
+          n.vy *= 1 - dt * 1.6;
+        }
+        n.x += n.vx * dt;
+        n.y += n.vy * dt;
+        if (n.x < -20) n.x += w + 40;
+        else if (n.x > w + 20) n.x -= w + 40;
+        if (n.y < -20) n.y += h + 40;
+        else if (n.y > h + 20) n.y -= h + 40;
+        n.act = Math.max(0, n.act - dt * 1.4);
+      }
+    }
+
+    const D = magnet ? Math.min(150, w * 0.12) : Math.min(175, Math.max(110, w * 0.13));
+    const Dc = magnet ? Math.max(w, h) : Math.min(280, Math.max(160, w * 0.2));
+
+    // Signals travel from the cursor along edges and hop onwards.
+    if (!magnet && on > 0.05 && !reduced) {
+      this.spawn -= dt;
+      if (this.spawn <= 0) {
+        this.spawn = 0.09 + Math.random() * 0.08;
+        const near: number[] = [];
+        for (let i = 0; i < nodes.length; i++) if (Math.hypot(nodes[i].x - mx, nodes[i].y - my) < Dc) near.push(i);
+        if (near.length && this.signals.length < 90) {
+          const to = near[(Math.random() * near.length) | 0];
+          this.signals.push({ from: -1, to, fx: mx, fy: my, t: 0, len: Math.hypot(nodes[to].x - mx, nodes[to].y - my), depth: 0 });
+        }
+      }
+    }
+    for (let s = this.signals.length - 1; s >= 0; s--) {
+      const sg = this.signals[s];
+      sg.t += (dt * 520) / Math.max(30, sg.len);
+      if (sg.t >= 1) {
+        const n = nodes[sg.to];
+        if (n) {
+          n.act = 1;
+          if (sg.depth < 4 && Math.random() < 0.72) {
+            let best = -1;
+            let tries = 0;
+            while (tries++ < 6) {
+              const j = (Math.random() * nodes.length) | 0;
+              if (j !== sg.to && j !== sg.from && Math.hypot(nodes[j].x - n.x, nodes[j].y - n.y) < D) {
+                best = j;
+                break;
+              }
+            }
+            if (best >= 0)
+              this.signals.push({ from: sg.to, to: best, fx: n.x, fy: n.y, t: 0, len: Math.hypot(nodes[best].x - n.x, nodes[best].y - n.y), depth: sg.depth + 1 });
+          }
+        }
+        this.signals.splice(s, 1);
+      }
+    }
+
+    // ---- draw
+    const dpr = this.dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.globalCompositeOperation = light ? "source-over" : "lighter";
+    const lineA = light ? "76, 29, 149" : "167, 139, 250";
+    const lineB = light ? "3, 105, 161" : "56, 189, 248";
+    ctx.lineWidth = 1;
+
+    if (!magnet) {
+      for (let i = 0; i < nodes.length; i++) {
+        const a = nodes[i];
+        for (let j = i + 1; j < nodes.length; j++) {
+          const b = nodes[j];
+          const dx = a.x - b.x;
+          const dy = a.y - b.y;
+          if (Math.abs(dx) > D || Math.abs(dy) > D) continue;
+          const d = Math.hypot(dx, dy);
+          if (d > D) continue;
+          const al = (1 - d / D) ** 2 * (0.16 + 0.5 * Math.max(a.act, b.act)) * fade;
+          if (al < 0.01) continue;
+          ctx.strokeStyle = `rgba(${lineA}, ${al})`;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+      }
+    }
+    if (on > 0.02) {
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const d = Math.hypot(n.x - mx, n.y - my);
+        if (d > Dc) continue;
+        const al = (magnet ? 0.12 + 0.4 * (1 - Math.min(1, d / (ring * 3))) : (1 - d / Dc) * 0.7) * on * fade;
+        ctx.strokeStyle = `rgba(${lineB}, ${al})`;
+        ctx.beginPath();
+        ctx.moveTo(mx, my);
+        ctx.lineTo(n.x, n.y);
+        ctx.stroke();
+      }
+    }
+    for (const sg of this.signals) {
+      const to = nodes[sg.to];
+      if (!to) continue;
+      const x = sg.fx + (to.x - sg.fx) * sg.t;
+      const y = sg.fy + (to.y - sg.fy) * sg.t;
+      const tx = sg.fx + (to.x - sg.fx) * Math.max(0, sg.t - 0.18);
+      const ty = sg.fy + (to.y - sg.fy) * Math.max(0, sg.t - 0.18);
+      const g = ctx.createLinearGradient(tx, ty, x, y);
+      g.addColorStop(0, `rgba(${lineB}, 0)`);
+      g.addColorStop(1, light ? `rgba(${lineA}, ${0.9 * fade})` : `rgba(255, 255, 255, ${0.95 * fade})`);
+      ctx.strokeStyle = g;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 1;
+    for (const n of nodes) {
+      const r = 1.4 + n.act * 2.6;
+      ctx.fillStyle = light ? `rgba(${lineA}, ${(0.45 + 0.5 * n.act) * fade})` : `rgba(${n.act > 0.3 ? "255, 255, 255" : lineA}, ${(0.5 + 0.5 * n.act) * fade})`;
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (on > 0.02) {
+      ctx.fillStyle = light ? `rgba(${lineA}, ${0.8 * on * fade})` : `rgba(255, 255, 255, ${0.9 * on * fade})`;
+      ctx.beginPath();
+      ctx.arc(mx, my, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = "source-over";
+  }
+}
+
+/* ------------------------------------------------------------------ stage */
+
+export class ParticleStage {
+  private gl: GLParticles | null = null;
+  private net: NetLayer;
+  private cfg: PageConfig = AMBIENT;
+  private built: BuiltScene[] = [];
+  private sceneParams: SceneParams[] = [];
+  private overrides: Partial<SceneParams>[] = [];
+  private mixer = new Mixer();
+  private buildToken = 0;
+  private ready = false;
+  private readyFired = false;
+  private raf = 0;
+  private timer = 0;
+  private last = 0;
+  private t = 0;
+  private cfgStart = 0;
+  private w = 1;
+  private h = 1;
+  private dpr = 1;
+  private tier = 3;
+  private count = TIERS[3];
+  private mobile = false;
+  private reduced = false;
+  private light = false;
+  private forced: string | null = null;
+  private disposed = false;
+  private lost = false;
+  private trail: HTMLCanvasElement;
+  private tctx: CanvasRenderingContext2D;
+  private fadeAcc = 0;
+  private mouse: MouseState = { x: -9999, y: -9999, vx: 0, vy: 0, on: 0, present: false, touch: false, idle: 999, moved: false };
+  private rawMouse = { x: -9999, y: -9999, t: 0, inside: false };
+  private lastMouse = { x: 0, y: 0 };
+  private scanU: [number, number, number, number] = [0, 1, 0, 0];
+  private scrollY = 0;
+  private lastScroll = 0;
+  private scrollVel = 0;
+  private gates = new Float32Array(32).fill(1);
+  private gateT = new Float32Array(32).fill(1);
+  private glows = new Float32Array(16);
+  private glowT = new Float32Array(16);
+  private joints = new Float32Array(16);
+  private clicks = new Float32Array(16);
+  private clickAge = [9, 9, 9, 9];
+  private clickHead = 0;
+  private flashStart = -99;
+  private flashHold = 0.25;
+  private sweep = { x0: 0, x1: 0, start: -99, dur: 1.3 };
+  private revealMul = 0;
+  private perf = { acc: 0, n: 0, since: 0, settled: false };
+  private frameWin: Window | null = null;
+  private detachFrame: (() => void) | null = null;
+  private rebuildTimer = 0;
+  private lastSize = { w: 0, h: 0, docH: 0 };
+  private ro: ResizeObserver | null = null;
+  private mo: MutationObserver | null = null;
+  private wanderSeed = Math.random() * 100;
+  private onLost: (e: Event) => void;
+  private onRestored: () => void;
+  private text = new TextOcclusion();
+  private inkOverride: boolean | null = null;
+  private lightNow = false;
+  private modeFade = 1;
+  private textMo: MutationObserver | null = null;
+  private ghostMo: MutationObserver | null = null;
+
+  constructor(readonly canvas: HTMLCanvasElement, readonly netCanvas: HTMLCanvasElement) {
+    this.net = new NetLayer(netCanvas);
+    this.trail = document.createElement("canvas");
+    const tctx = this.trail.getContext("2d", { willReadFrequently: false });
+    if (!tctx) throw new Error("2d context unavailable");
+    this.tctx = tctx;
+
+    const q = new URLSearchParams(location.search).get("particles");
+    this.forced = q;
+    this.mobile = matchMedia("(pointer: coarse)").matches || window.innerWidth < 768;
+    this.reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.tier = this.pickTier();
+    this.count = TIERS[this.tier];
+    this.light = document.documentElement.classList.contains("theme-white");
+    this.lightNow = this.light;
+
+    this.onLost = (e: Event) => {
+      e.preventDefault();
+      this.lost = true;
+      this.stop();
+    };
+    this.onRestored = () => {
+      this.lost = false;
+      this.createEngine();
+      this.text.schedule(0);
+      this.rebuild();
+      this.start();
+    };
+    canvas.addEventListener("webglcontextlost", this.onLost);
+    canvas.addEventListener("webglcontextrestored", this.onRestored);
+
+    this.measure();
+    this.createEngine();
+    this.bind();
+    this.applyLayer();
+    this.start();
+  }
+
+  private pickTier() {
+    const f = this.forced;
+    if (f === "full") return TIERS.length - 1;
+    if (f === "low") return 0;
+    if (f && /^\d+$/.test(f)) {
+      const n = parseInt(f, 10);
+      let best = 0;
+      TIERS.forEach((c, i) => {
+        if (c <= n) best = i;
+      });
+      return best;
+    }
+    if (this.reduced) return 1;
+    const cores = navigator.hardwareConcurrency || 4;
+    const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
+    if (this.mobile) return cores >= 8 && mem >= 6 ? 2 : 1;
+    if (cores >= 8 && mem >= 8) return 5;
+    if (cores >= 6) return 4;
+    return 3;
+  }
+
+  /** Fresh GL objects (first start or after a context restore). */
+  private createEngine() {
+    this.gl = new GLParticles(this.canvas);
+    this.gl.resize(this.w, this.h, this.dpr);
+    this.gl.init(this.count, this.w, this.h);
+    this.net.resize(this.w, this.h, Math.min(this.dpr, 2));
+  }
+
+  private measure() {
+    const w = Math.max(1, this.canvas.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.canvas.clientHeight || window.innerHeight);
+    this.w = w;
+    this.h = h;
+    const cap = this.tier >= 5 ? 1.75 : this.tier >= 3 ? 1.5 : 1.25;
+    this.dpr = Math.min(window.devicePixelRatio || 1, cap);
+    this.trail.width = Math.max(8, Math.ceil(w / 8));
+    this.trail.height = Math.max(8, Math.ceil(h / 8));
+    this.tctx.fillStyle = "#000";
+    this.tctx.fillRect(0, 0, this.trail.width, this.trail.height);
+  }
+
+  /* ---------------------------------------------------------------- input */
+
+  private handlers: Array<[EventTarget, string, EventListener, AddEventListenerOptions?]> = [];
+
+  private on(target: EventTarget, type: string, fn: EventListener, opts?: AddEventListenerOptions) {
+    target.addEventListener(type, fn, opts);
+    this.handlers.push([target, type, fn, opts]);
+  }
+
+  private pointerAt(x: number, y: number, touch: boolean) {
+    const now = performance.now();
+    this.rawMouse.x = x;
+    this.rawMouse.y = y;
+    this.rawMouse.t = now;
+    this.rawMouse.inside = true;
+    this.mouse.touch = touch;
+    if (!this.mouse.moved) {
+      this.mouse.x = x;
+      this.mouse.y = y;
+      this.lastMouse.x = x;
+      this.lastMouse.y = y;
+    }
+    this.mouse.moved = true;
+  }
+
+  private bind() {
+    const passive = { passive: true } as AddEventListenerOptions;
+    this.on(window, "pointermove", ((e: PointerEvent) => this.pointerAt(e.clientX, e.clientY, e.pointerType !== "mouse")) as EventListener, passive);
+    this.on(window, "pointerdown", ((e: PointerEvent) => {
+      this.pointerAt(e.clientX, e.clientY, e.pointerType !== "mouse");
+      if (e.button === 0) this.click(e.clientX, e.clientY);
+    }) as EventListener, passive);
+    this.on(window, "touchmove", ((e: TouchEvent) => {
+      const t = e.touches[0];
+      if (t) this.pointerAt(t.clientX, t.clientY, true);
+    }) as EventListener, passive);
+    this.on(window, "touchend", (() => {
+      this.rawMouse.inside = false;
+    }) as EventListener, passive);
+    this.on(document.documentElement, "pointerleave", (() => {
+      this.rawMouse.inside = false;
+    }) as EventListener, passive);
+    this.on(window, "blur", (() => {
+      this.rawMouse.inside = false;
+    }) as EventListener, passive);
+    this.on(window, "resize", (() => this.onResize()) as EventListener, passive);
+    this.on(document, "visibilitychange", (() => {
+      if (document.hidden) this.stop();
+      else this.start();
+    }) as EventListener);
+    if (document.fonts?.ready)
+      document.fonts.ready
+        .then(() => {
+          this.scheduleRebuild(50);
+          this.text.schedule(this.t + 0.1);
+        })
+        .catch(() => {});
+    // Page copy appears/disappears with client navigation and lazy content.
+    // (Decorative live readouts are aria-hidden and do not count.)
+    this.textMo = new MutationObserver((list) => {
+      for (const rec of list) {
+        const el = rec.target.nodeType === 1 ? (rec.target as Element) : rec.target.parentElement;
+        if (el && !el.closest('[aria-hidden="true"]')) {
+          this.text.schedule(this.t + 0.2);
+          return;
+        }
+      }
+    });
+    this.textMo.observe(document.body, { childList: true, subtree: true, characterData: true });
+    // Pages ghost DOM text that the particles are drawing (data-pghost);
+    // re-map once its fade has finished.
+    this.ghostMo = new MutationObserver(() => this.text.schedule(this.t + 0.7));
+    this.ghostMo.observe(document.body, { attributes: true, subtree: true, attributeFilter: ["data-pghost"] });
+
+    this.lastSize.docH = document.documentElement.scrollHeight;
+    this.ro = new ResizeObserver(() => {
+      const docH = document.documentElement.scrollHeight;
+      if (Math.abs(docH - this.lastSize.docH) > 2) {
+        this.lastSize.docH = docH;
+        this.scheduleRebuild(260);
+      }
+    });
+    this.ro.observe(document.body);
+
+    this.mo = new MutationObserver(() => {
+      const light = document.documentElement.classList.contains("theme-white");
+      // The frame loop fades the particles out, switches mode, fades in.
+      if (light !== this.light) this.light = light;
+    });
+    this.mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  }
+
+  private onResize() {
+    const w = this.canvas.clientWidth || window.innerWidth;
+    const h = this.canvas.clientHeight || window.innerHeight;
+    // Mobile browser bars change the height constantly while scrolling;
+    // only width changes or big height changes warrant new shapes.
+    const big = Math.abs(w - this.w) > 1 || Math.abs(h - this.h) > 140;
+    this.measure();
+    this.gl?.resize(this.w, this.h, this.dpr);
+    this.net.resize(this.w, this.h, Math.min(this.dpr, 2));
+    this.text.schedule(this.t + 0.15);
+    if (big) this.scheduleRebuild(220);
+  }
+
+  private click(x: number, y: number) {
+    if (this.reduced) return;
+    const k = this.clickHead;
+    this.clickHead = (k + 1) % 4;
+    this.clicks[k * 4] = x;
+    this.clicks[k * 4 + 1] = y;
+    this.clicks[k * 4 + 2] = 0;
+    this.clicks[k * 4 + 3] = 1;
+    this.clickAge[k] = 0;
+    if (this.opt("clickFlash")) this.triggerFlash(0.3);
+  }
+
+  private triggerFlash(hold: number) {
+    this.flashStart = this.t;
+    this.flashHold = hold;
+    this.sweep.start = -99;
+  }
+
+  /* --------------------------------------------------------------- config */
+
+  private opt<K extends keyof typeof DEFAULTS>(k: K): (typeof DEFAULTS)[K] {
+    const v = this.cfg[k as keyof PageConfig];
+    return (v === undefined ? DEFAULTS[k] : v) as (typeof DEFAULTS)[K];
+  }
+
+  setConfig(cfg: PageConfig | null) {
+    const next = cfg ?? AMBIENT;
+    if (next === this.cfg) return;
+    this.cfg = next;
+    this.cfgStart = this.t;
+    this.ready = false;
+    this.readyFired = false;
+    this.revealMul = 0;
+    this.gates.fill(1);
+    this.gateT.fill(1);
+    this.glows.fill(0);
+    this.glowT.fill(0);
+    this.joints.fill(0);
+    this.overrides = next.scenes.map(() => ({}));
+    this.sceneParams = next.scenes.map((s) => ({
+      reveal: s.reveal ?? 0.8,
+      lens: s.lens ?? 1,
+      sigma: s.sigma ?? 0,
+      sharpen: s.sharpen ?? 0,
+    }));
+    this.mixer.reset(0);
+    this.inkOverride = null;
+    this.lightNow = this.wantLight();
+    this.modeFade = 1;
+    this.text.schedule(this.t + 0.25);
+    this.attachFrame();
+    this.applyLayer();
+    this.net.setMode(next.network ?? null, this.mobile);
+    this.rebuild();
+  }
+
+  /** what the page and theme ask for */
+  private wantLight() {
+    return this.inkOverride ?? (this.light || !!this.cfg.ink);
+  }
+
+  /** what is being rendered right now (lags wantLight during a fade) */
+  private get isLight() {
+    return this.lightNow;
+  }
+
+  private applyLayer() {
+    const front = this.opt("layer") === "front";
+    const parent = this.canvas.parentElement;
+    if (parent) parent.style.zIndex = front ? "40" : "-1";
+    const blend = front ? (this.isLight ? "multiply" : "screen") : "normal";
+    this.canvas.style.mixBlendMode = blend;
+    this.netCanvas.style.mixBlendMode = blend;
+    this.netCanvas.style.display = this.cfg.network ? "block" : "none";
+  }
+
+  private attachFrame() {
+    this.detachFrame?.();
+    this.detachFrame = null;
+    this.frameWin = null;
+    const getFrame = this.cfg.frame;
+    if (!getFrame) {
+      this.lastScroll = this.scrollY = window.scrollY;
+      return;
+    }
+    const tryAttach = () => {
+      const iframe = getFrame();
+      const win = iframe?.contentWindow;
+      if (!iframe || !win) return false;
+      let doc: Document;
+      try {
+        doc = win.document;
+        if (!doc || doc.readyState === "loading") return false;
+      } catch {
+        return false;
+      }
+      const off = () => iframe.getBoundingClientRect();
+      const move = (e: PointerEvent) => {
+        const r = off();
+        this.pointerAt(e.clientX + r.left, e.clientY + r.top, e.pointerType !== "mouse");
+      };
+      const down = (e: PointerEvent) => {
+        const r = off();
+        this.pointerAt(e.clientX + r.left, e.clientY + r.top, e.pointerType !== "mouse");
+        if (e.button === 0) this.click(e.clientX + r.left, e.clientY + r.top);
+      };
+      const touch = (e: TouchEvent) => {
+        const t = e.touches[0];
+        const r = off();
+        if (t) this.pointerAt(t.clientX + r.left, t.clientY + r.top, true);
+      };
+      const leave = () => {
+        this.rawMouse.inside = false;
+      };
+      win.addEventListener("pointermove", move, { passive: true });
+      win.addEventListener("pointerdown", down, { passive: true });
+      win.addEventListener("touchmove", touch, { passive: true });
+      doc.documentElement.addEventListener("pointerleave", leave, { passive: true });
+      this.frameWin = win;
+      this.lastScroll = this.scrollY = win.scrollY;
+      this.detachFrame = () => {
+        win.removeEventListener("pointermove", move);
+        win.removeEventListener("pointerdown", down);
+        win.removeEventListener("touchmove", touch);
+        doc.documentElement.removeEventListener("pointerleave", leave);
+      };
+      return true;
+    };
+    if (!tryAttach()) {
+      let tries = 0;
+      const iv = window.setInterval(() => {
+        if (this.cfg.frame !== getFrame || tries++ > 80 || tryAttach()) window.clearInterval(iv);
+      }, 150);
+      this.detachFrame = () => window.clearInterval(iv);
+    }
+  }
+
+  scheduleRebuild(delay = 200) {
+    window.clearTimeout(this.rebuildTimer);
+    this.rebuildTimer = window.setTimeout(() => this.rebuild(), delay);
+  }
+
+  /** (Re)build every scene of the current config and upload the targets. */
+  async rebuild() {
+    const gl = this.gl;
+    if (!gl || this.disposed) return;
+    const token = ++this.buildToken;
+    const cfg = this.cfg;
+    const texels = TEX_W * gl.rowsPerScene;
+    const ctx: BuildCtx = { w: this.w, h: this.h, count: this.count, mobile: this.mobile };
+    this.lastSize.docH = document.documentElement.scrollHeight;
+    if (!cfg.scenes.length) {
+      if (token !== this.buildToken) return;
+      gl.setShapes(new Float32Array(texels * 4), 1);
+      this.built = [];
+      this.markReady();
+      return;
+    }
+    const results: BuiltScene[] = [];
+    for (const def of cfg.scenes) {
+      let parts: Part[] = [];
+      try {
+        parts = await def.parts(ctx);
+      } catch {
+        parts = [];
+      }
+      if (token !== this.buildToken || cfg !== this.cfg) return;
+      results.push(buildScene(this.count, texels, parts));
+    }
+    if (token !== this.buildToken || cfg !== this.cfg || this.gl !== gl) return;
+    const all = new Float32Array(texels * 4 * results.length);
+    results.forEach((r, i) => all.set(r.data, i * texels * 4));
+    gl.setShapes(all, results.length);
+    this.built = results;
+    this.markReady();
+  }
+
+  private markReady() {
+    if (this.ready) return;
+    this.ready = true;
+    // Pages hide their DOM text once the particles carry it.
+    this.text.schedule(this.t + 0.15);
+    const intro = this.cfg.intro?.();
+    if (intro && !this.reduced) {
+      this.sweep = { x0: intro.x0 - 60, x1: intro.x1 + 60, start: this.t, dur: 1.35 };
+      this.flashStart = this.t;
+      this.flashHold = 1.35 + (intro.hold ?? 1.1);
+    }
+  }
+
+  /** Swap one part of one scene (same particle ids) without a full rebuild. */
+  replacePart(scene: number, part: number, p: Part) {
+    const b = this.built[scene];
+    const gl = this.gl;
+    if (!b || !gl || !b.slots[part]) return;
+    writePart(b.data, b.slots[part], p);
+    gl.updateScene(scene, b.data);
+  }
+
+  /* ----------------------------------------------------------------- loop */
+
+  start() {
+    if (this.raf || this.timer || this.disposed || this.lost || document.hidden) return;
+    this.last = performance.now();
+    const tick = (now: number) => {
+      this.raf = 0;
+      this.timer = 0;
+      this.frame(now);
+      if (this.disposed || this.lost || document.hidden) return;
+      if (this.reduced) this.timer = window.setTimeout(() => tick(performance.now()), 100);
+      else this.raf = requestAnimationFrame(tick);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+
+  stop() {
+    if (this.raf) cancelAnimationFrame(this.raf);
+    if (this.timer) window.clearTimeout(this.timer);
+    this.raf = 0;
+    this.timer = 0;
+  }
+
+  /** QA helper: advance the simulation by `seconds` of 60 Hz steps. */
+  simulate(seconds: number) {
+    const n = Math.max(1, Math.round(seconds * 60));
+    for (let i = 0; i < n; i++) {
+      const now = performance.now();
+      this.last = now - 1000 / 60;
+      this.frame(now, i < n - 1);
+    }
+  }
+
+  private frame(now: number, skipDraw = false) {
+    const gl = this.gl;
+    if (!gl) return;
+    const rawDt = (now - this.last) / 1000;
+    this.last = now;
+    const dt = clamp(rawDt, 0.001, 1 / 20);
+    this.t += dt;
+    const cfg = this.cfg;
+
+    // ---- scroll
+    const win = this.frameWin ?? window;
+    let sy = 0;
+    try {
+      sy = win.scrollY;
+    } catch {
+      sy = window.scrollY;
+    }
+    const sd = clamp(sy - this.lastScroll, -240, 240);
+    this.lastScroll = sy;
+    this.scrollY = sy;
+    this.scrollVel += (sd / dt - this.scrollVel) * Math.min(1, dt * 8);
+
+    // ---- pointer
+    const m = this.mouse;
+    const raw = this.rawMouse;
+    m.idle = (now - raw.t) / 1000;
+    m.present = raw.inside && m.moved;
+    const k = 1 - Math.exp(-dt * 30);
+    const px = m.x;
+    const py = m.y;
+    if (m.moved) {
+      m.x += (raw.x - m.x) * k;
+      m.y += (raw.y - m.y) * k;
+    }
+    const ivx = (m.x - px) / dt;
+    const ivy = (m.y - py) / dt;
+    m.vx += (clamp(ivx, -4000, 4000) - m.vx) * Math.min(1, dt * 12);
+    m.vy += (clamp(ivy, -4000, 4000) - m.vy) * Math.min(1, dt * 12);
+    const target = m.present ? (m.touch && m.idle > 1.2 ? 0 : 1) : 0;
+    m.on += (target - m.on) * Math.min(1, dt * (target > m.on ? 6 : 2.5));
+
+    // ---- lens trail (memory of where the cursor has been)
+    this.updateTrail(dt);
+    gl.uploadTrail(this.trail);
+    // ---- where the copy is (page text is always in the main document)
+    if (this.text.update(this.t, window.scrollY, this.w, this.h, Math.abs(this.scrollVel) > 40)) gl.uploadText(this.text.canvas);
+
+    // ---- page logic
+    const ctl: FrameCtl = {
+      t: this.t - this.cfgStart,
+      dt,
+      w: this.w,
+      h: this.h,
+      scrollY: sy,
+      scrollVel: this.scrollVel,
+      mouse: m,
+      mobile: this.mobile,
+      reduced: this.reduced,
+      light: this.isLight,
+      ready: this.ready,
+      scene: this.mixer.target,
+      setScene: (i: number) => {
+        if (i >= 0 && i < cfg.scenes.length) this.mixer.request(i);
+      },
+      params: (i: number, p: Partial<SceneParams>) => {
+        if (this.overrides[i]) Object.assign(this.overrides[i], p);
+      },
+      gate: (g: number, base: number, lens = base) => {
+        if (g <= 0 || g > 15) return;
+        this.gateT[g * 2] = base;
+        this.gateT[g * 2 + 1] = lens;
+      },
+      glow: (g: number, v: number) => {
+        if (g >= 0 && g < 16) this.glowT[g] = v;
+      },
+      joints: this.joints,
+      flash: (hold = 0.3) => {
+        this.triggerFlash(hold);
+      },
+      pulse: (x: number, y: number) => {
+        this.click(x, y);
+      },
+      scan: (x: number, width: number, strength: number) => {
+        this.scanU = [x, Math.max(1, width), strength, 0];
+      },
+      replace: (scene: number, part: number, p: Part) => {
+        this.replacePart(scene, part, p);
+      },
+      ink: (v: boolean | null) => {
+        this.inkOverride = v;
+      },
+    };
+    this.scanU = [0, 1, 0, 0];
+    if (cfg.onFrame) {
+      try {
+        cfg.onFrame(ctl);
+      } catch (e) {
+        if (process.env.NODE_ENV !== "production") console.error(e);
+      }
+    }
+
+    // ---- light/ink mode changes fade through transparent
+    if (this.wantLight() !== this.lightNow) {
+      this.modeFade = Math.max(0, this.modeFade - dt * 6);
+      if (this.modeFade === 0) {
+        this.lightNow = this.wantLight();
+        this.applyLayer();
+      }
+    } else {
+      this.modeFade = Math.min(1, this.modeFade + dt * 4);
+    }
+
+    // ---- smoothing of controls
+    const gk = 1 - Math.exp(-dt * 7);
+    for (let i = 0; i < 32; i++) this.gates[i] += (this.gateT[i] - this.gates[i]) * gk;
+    for (let i = 0; i < 16; i++) this.glows[i] += (this.glowT[i] - this.glows[i]) * gk;
+    this.mixer.step(this.reduced ? 1 : dt);
+    if (this.ready) this.revealMul = Math.min(1, this.revealMul + dt / 0.9);
+
+    for (let c = 0; c < 4; c++) {
+      this.clickAge[c] += dt;
+      this.clicks[c * 4 + 2] = this.clickAge[c];
+      if (this.clickAge[c] > 2.2) this.clicks[c * 4 + 3] = 0;
+    }
+
+    // Flash: rises instantly, holds, then fades.
+    const fe = this.t - this.flashStart;
+    let flash = 0;
+    if (fe >= 0 && fe < this.flashHold + 1.5) flash = fe < this.flashHold ? 1 : 1 - (fe - this.flashHold) / 1.5;
+    flash = flash * flash * (3 - 2 * flash);
+    let sweepX = 1e6;
+    const se = this.t - this.sweep.start;
+    if (se >= 0 && se < this.sweep.dur + 0.1) {
+      const u = clamp(se / this.sweep.dur, 0, 1);
+      const e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+      sweepX = this.sweep.x0 + (this.sweep.x1 - this.sweep.x0) * e;
+    }
+
+    const pa = this.paramsFor(this.mixer.a);
+    const pb = this.paramsFor(this.mixer.b);
+    const flow = this.opt("flow");
+    const reduced = this.reduced;
+    const mm = this.opt("mouseMode");
+
+    gl.step({
+      dt: reduced ? 0.016 : dt,
+      time: this.t,
+      scroll: sy,
+      scrollDelta: reduced ? 0 : sd,
+      mouse: [m.x, m.y],
+      mouseVel: reduced ? [0, 0] : [m.vx, m.vy],
+      mouseOn: reduced ? 0 : m.on,
+      mouseRadius: this.opt("mouseRadius"),
+      mouseMode: mm,
+      sceneA: this.mixer.a,
+      sceneB: this.mixer.b,
+      mix: this.mixer.mix,
+      paramA: pa,
+      paramB: pb,
+      groups: this.gates,
+      glow: this.glows,
+      joints: this.joints,
+      flash: reduced ? 0 : flash,
+      clicks: this.clicks,
+      flow: reduced ? [flow[0], 0, 0] : flow,
+      teleport: reduced,
+      sweep: [sweepX, 70],
+    });
+
+    if (skipDraw) return;
+    gl.render({
+      size: this.opt("size") * (this.mobile ? 1.15 : 1),
+      streak: reduced ? 0 : this.opt("streak"),
+      hue: this.opt("hue"),
+      light: this.isLight,
+      alpha: this.modeFade,
+      freeAlpha: this.opt("freeAlpha") * (this.isLight ? 1.1 : 1),
+      shapeAlpha: this.opt("shapeAlpha"),
+      scan: this.scanU,
+      textDim: this.opt("textDim"),
+    });
+
+    if (cfg.network) this.net.step(this.t, dt, m, this.isLight, reduced, this.revealMul);
+
+    if (this.ready && !this.readyFired) {
+      this.readyFired = true;
+      try {
+        cfg.onReady?.();
+      } catch {
+        /* page gone */
+      }
+    }
+    this.adapt(rawDt);
+  }
+
+  private paramsFor(i: number): [number, number, number, number] {
+    const base = this.sceneParams[i];
+    if (!base) return [0, 0, 0, 0];
+    const o = this.overrides[i] ?? {};
+    const lens = o.lens ?? base.lens;
+    // Reduced motion: no intro sweep or wandering lens, so shapes that are
+    // normally found with the lens stand plainly visible instead.
+    const reveal = Math.max(o.reveal ?? base.reveal, this.reduced ? 0.6 * lens : 0);
+    const r = reveal * this.revealMul;
+    const l = lens * this.revealMul;
+    return [r, l, o.sigma ?? base.sigma, o.sharpen ?? base.sharpen];
+  }
+
+  private updateTrail(dt: number) {
+    const c = this.tctx;
+    const tw = this.trail.width;
+    const th = this.trail.height;
+    const memory = Math.max(0.15, this.opt("memory"));
+    this.fadeAcc += dt;
+    if (this.fadeAcc >= 0.05) {
+      const k = 1 - Math.exp((-this.fadeAcc * 2.3) / memory);
+      this.fadeAcc = 0;
+      c.globalCompositeOperation = "source-over";
+      c.fillStyle = `rgba(0,0,0,${k})`;
+      c.fillRect(0, 0, tw, th);
+    }
+    const sx = tw / this.w;
+    const sy = th / this.h;
+    const R = this.opt("lens") * (this.mobile ? 0.8 : 1);
+    const m = this.mouse;
+    c.globalCompositeOperation = "lighter";
+    const blob = (x: number, y: number, r: number, a: number) => {
+      if (a <= 0.003) return;
+      const g = c.createRadialGradient(x * sx, y * sy, 0, x * sx, y * sy, r * sx);
+      g.addColorStop(0, `rgba(255,255,255,${a})`);
+      g.addColorStop(0.55, `rgba(255,255,255,${a * 0.6})`);
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      c.fillStyle = g;
+      c.beginPath();
+      c.arc(x * sx, y * sy, r * sx, 0, Math.PI * 2);
+      c.fill();
+    };
+    if (m.on > 0.01) blob(m.x, m.y, R, 0.42 * m.on * Math.min(1, dt * 60));
+    // Autonomous lens while nobody is steering (always on touch screens).
+    const idle = !m.present || m.idle > 5;
+    if (this.opt("wander") && idle && !this.reduced) {
+      const t = this.t * 0.11 + this.wanderSeed;
+      const x = this.w * (0.5 + 0.38 * Math.sin(t * 1.3) * Math.cos(t * 0.47));
+      const y = this.h * (0.5 + 0.34 * Math.sin(t * 0.9 + 1.1));
+      blob(x, y, R * 1.15, 0.2 * Math.min(1, dt * 60));
+    }
+    c.globalCompositeOperation = "source-over";
+  }
+
+  private adapt(rawDt: number) {
+    if (this.forced || this.reduced) return;
+    const p = this.perf;
+    p.since += rawDt;
+    if (p.since < 2.5 || rawDt > 0.25) return; // warm-up, ignore hitches/tab switches
+    p.acc += rawDt;
+    p.n++;
+    if (p.n < 120) return;
+    const avg = p.acc / p.n;
+    p.acc = 0;
+    p.n = 0;
+    if (avg > 1 / 42 && this.tier > 0) {
+      this.tier -= avg > 1 / 24 && this.tier > 1 ? 2 : 1;
+      this.count = TIERS[this.tier];
+      this.measure();
+      if (this.gl) {
+        this.gl.resize(this.w, this.h, this.dpr);
+        this.gl.init(this.count, this.w, this.h);
+      }
+      this.net.resize(this.w, this.h, Math.min(this.dpr, 2));
+      this.rebuild();
+      p.since = 0;
+    }
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.stop();
+    window.clearTimeout(this.rebuildTimer);
+    for (const [t, type, fn, opts] of this.handlers) t.removeEventListener(type, fn, opts);
+    this.handlers = [];
+    this.detachFrame?.();
+    this.ro?.disconnect();
+    this.mo?.disconnect();
+    this.textMo?.disconnect();
+    this.ghostMo?.disconnect();
+    this.canvas.removeEventListener("webglcontextlost", this.onLost);
+    this.canvas.removeEventListener("webglcontextrestored", this.onRestored);
+    try {
+      this.gl?.dispose();
+    } catch {
+      /* ignore */
+    }
+    this.gl = null;
+  }
+
+  /** for debugging and QA */
+  get info() {
+    return { count: this.count, tier: this.tier, dpr: this.dpr, ready: this.ready, scene: this.mixer.target, key: this.cfg.key };
+  }
+}

@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Navigation from "@/components/Navigation";
 import { ThemeProvider } from "@/context/ThemeContext";
+import { ParticleProvider } from "@/components/particles/ParticleProvider";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -32,8 +33,10 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col bg-[#0a0a0a] text-[#ededed]">
         <ThemeProvider>
-          <Navigation />
-          <main className="flex-1" style={{ paddingTop: "4rem" }}>{children}</main>
+          <ParticleProvider>
+            <Navigation />
+            <main className="flex-1" style={{ paddingTop: "4rem" }}>{children}</main>
+          </ParticleProvider>
         </ThemeProvider>
       </body>
     </html>

@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import ParticleField from "@/components/ParticleField";
+import AboutParticles from "@/components/particles/scenes/AboutParticles";
 import { useTheme } from "@/context/ThemeContext";
 import { useState, useRef, useEffect, type ReactNode } from "react";
 
@@ -41,12 +41,12 @@ export default function About() {
 
   return (
     <div className="relative min-h-screen overflow-hidden">
-      <ParticleField pattern="grid" hue={0.15} density={380} />
+      <AboutParticles />
 
       <div className="relative z-10 max-w-6xl mx-auto px-5 md:px-10 pt-10 md:pt-16 pb-24">
 
         {/* ── Header: compact portrait + name + bio ─────────────────── */}
-        <header className="grid grid-cols-[112px_1fr] sm:grid-cols-[160px_1fr] md:grid-cols-[240px_1fr] gap-x-5 md:gap-x-12 gap-y-6 items-end pb-12 md:pb-16 border-b border-[#1a1a1a]">
+        <header data-pscene="portrait" className="grid grid-cols-[112px_1fr] sm:grid-cols-[160px_1fr] md:grid-cols-[240px_1fr] gap-x-5 md:gap-x-12 gap-y-6 items-end pb-12 md:pb-16 border-b border-[#1a1a1a]">
           <div className="relative aspect-[4/5] w-full overflow-hidden bg-[#111] border border-[#1a1a1a]">
             <Image
               src={isWhite ? "/pptx/profile_white.jpg" : "/pptx/profile_dark.jpg"}
@@ -86,7 +86,7 @@ export default function About() {
         {/* ── Body: label column + content column ──────────────────── */}
         <div className="divide-y divide-[#1a1a1a]">
 
-          <Section label="Education" ko="학력">
+          <Section label="Education" ko="학력" scene="timeline">
             <div className="grid sm:grid-cols-2 gap-6">
               <Item title="국민대학교" sub="기계자동차공학 공학사" />
               <Item title="홍익대학교" sub="스마트디자인엔지니어링 디자인석사" />
@@ -121,7 +121,7 @@ export default function About() {
             </div>
           </Section>
 
-          <Section label="Exhibition Experience" ko="전시">
+          <Section label="Exhibition Experience" ko="전시" scene="ces">
             <Rows
               items={[
                 { year: "CES 2022", title: "Samsung Research관 디자인 디렉터" },
@@ -133,7 +133,7 @@ export default function About() {
             />
           </Section>
 
-          <Section label="Patents" ko="특허 · 디자인권">
+          <Section label="Patents" ko="특허 · 디자인권" scene="patents">
             <div className="grid grid-cols-2 gap-3 md:gap-4">
               <div className="p-5 md:p-6 border border-[#1a1a1a]">
                 <p className="text-4xl md:text-5xl font-light text-[#ededed] mb-3">11<span className="text-lg md:text-xl text-[#999] ml-1">건</span></p>
@@ -146,7 +146,7 @@ export default function About() {
             </div>
           </Section>
 
-          <Section label="Honors & Awards" ko="수상">
+          <Section label="Honors & Awards" ko="수상" scene="awards">
             <Rows
               items={[
                 { year: "2025", title: "대한민국디자인전람회 대통령상" },
@@ -200,7 +200,7 @@ export default function About() {
             </div>
           </Section>
 
-          <Section label="Professional Service" ko="강연 · 발표">
+          <Section label="Professional Service" ko="강연 · 발표" scene="service">
             <Rows
               items={[
                 { year: "2026", title: "기아 디자인 AI 포럼 ‘Design Beyond AI’ 강연" },
@@ -280,9 +280,9 @@ export default function About() {
   );
 }
 
-function Section({ label, ko, children }: { label: string; ko: string; children: ReactNode }) {
+function Section({ label, ko, scene, children }: { label: string; ko: string; scene?: string; children: ReactNode }) {
   return (
-    <section className="grid md:grid-cols-[200px_1fr] gap-x-12 gap-y-5 py-10 md:py-14">
+    <section data-pscene={scene} className="grid md:grid-cols-[200px_1fr] gap-x-12 gap-y-5 py-10 md:py-14">
       <div>
         <h2 className="about-label">{label}</h2>
         <p className="text-sm text-[#999] mt-1.5">{ko}</p>

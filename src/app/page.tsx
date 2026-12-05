@@ -1,14 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
-import ParticleHero from "@/components/ParticleHero";
+import { useCallback, useRef, useState } from "react";
+import HomeParticles from "@/components/particles/scenes/HomeParticles";
 import { useTheme } from "@/context/ThemeContext";
+
+const INDEX = [
+  { href: "/works", label: "WORKS", desc: "Selected industrial design · 2018–2025" },
+  { href: "/about", label: "ABOUT", desc: "Profile, career, patents, awards" },
+  { href: "/ai-design", label: "ACTIVITIES", desc: "AI design lectures, advisory & jury" },
+  { href: "/sleev", label: "SLEEV", desc: "Arm-support wearable · Presidential Award" },
+  { href: "/news", label: "NEWS", desc: "Press & media" },
+  { href: "/contact", label: "CONTACT", desc: "Lectures, advisory, collaboration" },
+];
 
 export default function Home() {
   const { theme, setTheme, isWhite } = useTheme();
   const nameRef = useRef<HTMLHeadingElement>(null);
+  const menuRef = useRef<HTMLElement>(null);
+  const hoverRef = useRef(-1);
   const [particlesReady, setParticlesReady] = useState(false);
+  const onReady = useCallback(() => setParticlesReady(true), []);
 
   const ink = isWhite ? "#111" : "#ededed";
   const muted = isWhite ? "#4a4a4a" : "#a3a3a3";
@@ -16,12 +28,13 @@ export default function Home() {
   const rule = isWhite ? "#c4c4c4" : "#2e2e2e";
 
   return (
+    <>
+    <HomeParticles nameRef={nameRef} menuRef={menuRef} hoverRef={hoverRef} onReady={onReady} />
     <div
       className={`home-hero relative min-h-[calc(100svh-4rem)] flex items-center justify-center overflow-hidden transition-colors duration-500 ${
         isWhite ? "theme-white" : "theme-black"
       }`}
     >
-      <ParticleHero targetRef={nameRef} theme={theme} onReady={() => setParticlesReady(true)} />
 
       <div className="relative z-10 w-full max-w-6xl pointer-events-none" style={{ paddingInline: "clamp(1.25rem, 4vw, 2.5rem)" }}>
         <div className="relative" style={{ padding: "clamp(2.5rem, 6vw, 5rem) clamp(1.25rem, 5vw, 4rem)" }}>
@@ -91,11 +104,11 @@ export default function Home() {
 
       {/* Interaction hint */}
       <p
-        className="absolute bottom-6 left-6 md:left-10 z-20 font-sans text-xs animate-fadeIn"
+        className="absolute bottom-6 left-6 right-24 md:left-10 md:right-auto z-20 font-sans text-xs leading-5 animate-fadeIn"
         style={{ color: quiet, animationDelay: "2s", animationFillMode: "both" }}
       >
-        <span className="hidden md:inline">Move to scatter · Click to send a pulse</span>
-        <span className="md:hidden">Touch to scatter · Tap to pulse</span>
+        <span className="hidden md:inline">Move to bring the name into focus · Click to assemble · Scroll for the index</span>
+        <span className="md:hidden">Touch to focus · Tap to assemble · Scroll for the index</span>
       </p>
 
       {/* Theme toggle */}
@@ -119,5 +132,52 @@ export default function Home() {
         })}
       </div>
     </div>
+
+    {/* Index: the name's particles regroup into these words */}
+    <section
+      ref={menuRef}
+      aria-label="Site index"
+      className={`relative min-h-[100svh] flex items-center ${isWhite ? "theme-white" : "theme-black"}`}
+      style={{ paddingBlock: "clamp(4rem, 10vh, 7rem)" }}
+    >
+      <div className="w-full max-w-6xl mx-auto" style={{ paddingInline: "clamp(1.25rem, 4vw, 2.5rem)" }}>
+        <p className="font-mono text-xs tracking-[0.3em] uppercase" style={{ color: quiet }}>
+          Index
+        </p>
+        <ul className="mt-6 border-b" style={{ borderColor: rule }}>
+          {INDEX.map((m, i) => (
+            <li key={m.href} className="border-t" style={{ borderColor: rule }}>
+              <Link
+                href={m.href}
+                onPointerEnter={() => (hoverRef.current = i)}
+                onPointerLeave={() => (hoverRef.current = -1)}
+                onFocus={() => (hoverRef.current = i)}
+                onBlur={() => (hoverRef.current = -1)}
+                className="group grid grid-cols-[2.25rem_1fr] md:grid-cols-[3.5rem_1fr_auto] items-baseline gap-x-3 md:gap-x-6 py-2 md:py-3"
+              >
+                <span className="font-mono text-xs md:text-sm" style={{ color: quiet }}>
+                  {String(i + 1).padStart(2, "0")}
+                </span>
+                <span
+                  data-pword={i}
+                  className="font-sans font-bold leading-[1] tracking-[-0.02em] transition-colors duration-700"
+                  style={{
+                    fontSize: "clamp(2.5rem, 8.4vw, 7rem)",
+                    color: particlesReady ? "transparent" : ink,
+                    WebkitTextStroke: particlesReady ? `1px ${isWhite ? "rgba(0,0,0,0.14)" : "rgba(255,255,255,0.12)"}` : undefined,
+                  }}
+                >
+                  {m.label}
+                </span>
+                <span className="col-start-2 md:col-start-3 text-sm md:text-[15px] md:text-right pb-1 transition-colors group-hover:text-[#a78bfa]" style={{ color: muted }}>
+                  {m.desc}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+    </>
   );
 }

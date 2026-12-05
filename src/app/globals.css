@@ -184,6 +184,14 @@ html.theme-white [class~="text-[#444]"] { color: #999 !important; }
 html.theme-white [class~="text-[#333]"] { color: #aaa !important; }
 html.theme-white [class~="text-[#2a2a2a]"] { color: #bbb !important; }
 
+/* Cards that stay dark in the white theme (works grid, featured news) keep
+   light type, including their hover colour. */
+html.theme-white .works-grid [class~="text-white"],
+html.theme-white [class~="bg-[#0d0d0d]"] [class~="text-white"] { color: #ededed !important; }
+html.theme-white [class~="bg-[#0d0d0d]"] [class~="text-[#ccc]"] { color: #b5b5b5 !important; }
+html.theme-white .works-grid .group:hover [class~="group-hover:text-[#a78bfa]"] { color: #a78bfa !important; }
+html.theme-white .group:hover [class~="bg-[#0d0d0d]"] [class~="group-hover:text-[#8B5CF6]"] { color: #a78bfa !important; }
+
 /* Gradient overlays - keep dark on images */
 
 /* Scrollbar */
@@ -192,6 +200,11 @@ html.theme-white ::-webkit-scrollbar-thumb { background: #ccc; }
 
 /* Canvas interactions more visible in white theme */
 html.theme-white canvas:not(.particle-hero):not(.particle-canvas) { opacity: 0.6; filter: invert(1) hue-rotate(180deg); }
+
+/* Text the particles are currently drawing (e.g. the contact email) fades
+   out underneath so the two never fight; it stays in place for copy/click. */
+[data-pghost] { transition: color 0.6s ease !important; }
+:root [data-pghost="1"][data-pghost] { color: transparent !important; }
 
 /* About page photo area stays dark */
 

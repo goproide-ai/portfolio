@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import SleevParticles from "@/components/particles/scenes/SleevParticles";
 
 export default function SleevPage() {
+  const frameRef = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
     // Override nav style for Sleev page — beige translucent
     const nav = document.querySelector("nav");
@@ -43,7 +45,9 @@ export default function SleevPage() {
 
   return (
     <div className="w-full" style={{ marginTop: "-64px" }}>
+      <SleevParticles frameRef={frameRef} />
       <iframe
+        ref={frameRef}
         src="/sleev/index.html"
         className="w-full border-0"
         style={{ height: "100vh", minHeight: "100vh" }}

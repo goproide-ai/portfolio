@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useCallback, useRef } from "react";
-import ParticleField from "@/components/ParticleField";
+import WorksParticles from "@/components/particles/scenes/WorksParticles";
 
 const links: Record<string, { url: string; label: string }> = {
   sleev: { url: "https://www.behance.net/gallery/239009133/Sleev", label: "Behance 케이스 스터디" },
@@ -137,7 +137,7 @@ export default function Works() {
 
   return (
     <div className="relative min-h-screen overflow-hidden">
-      <ParticleField pattern="hex" hue={0.65} density={560} />
+      <WorksParticles />
 
       <div className="relative z-10 py-20 px-6">
         <div className="mx-auto max-w-[1800px]">
@@ -153,8 +153,8 @@ export default function Works() {
 
           {/* Grid */}
           <div className="works-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-px bg-[#1a1a1a]">
-            {projects.map((p) => (
-              <Card key={p.id} link={links[p.id]} onMove={(e) => handleMouseMove(e, p.id)} onLeave={(e) => handleMouseLeave(e, p.id)}>
+            {projects.map((p, i) => (
+              <Card key={p.id} index={i} link={links[p.id]} onMove={(e) => handleMouseMove(e, p.id)} onLeave={(e) => handleMouseLeave(e, p.id)}>
                 {/* Mouse glow overlay */}
                 <div
                   ref={(el) => { if (el) glowRefs.current.set(p.id, el); }}
@@ -162,7 +162,7 @@ export default function Works() {
                   style={{ opacity: 0 }}
                 />
                 {/* Image */}
-                <div className="overflow-hidden">
+                <div data-pwork-img className="overflow-hidden">
                   {"img2" in p ? (
                     <div className="relative w-full bg-[#000] overflow-hidden" style={{ aspectRatio: "4/3" }}>
                       <div className="absolute inset-0" style={{ right: "32%" }}>
@@ -260,20 +260,23 @@ export default function Works() {
 }
 
 function Card({
+  index,
   link,
   onMove,
   onLeave,
   children,
 }: {
+  index: number;
   link?: { url: string; label: string };
   onMove: (e: React.MouseEvent) => void;
   onLeave: (e: React.MouseEvent) => void;
   children: React.ReactNode;
 }) {
   const base = "group relative bg-[#0a0a0a] overflow-hidden block";
-  if (!link) return <div className={base}>{children}</div>;
+  if (!link) return <div data-pwork={index} className={base}>{children}</div>;
   return (
     <a
+      data-pwork={index}
       href={link.url}
       target="_blank"
       rel="noopener noreferrer"
