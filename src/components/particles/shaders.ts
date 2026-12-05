@@ -118,6 +118,7 @@ uniform vec2 uDrift;               // steady drift of loose particles (px/s^2)
 uniform float uMouseK;             // scales the pointer forces
 uniform float uClump;              // 0 evenly spread dust .. 1 nebula banks and lanes
 uniform vec4 uOrbit;               // orbit rings: share of particles that join, clearing, glow, -
+uniform vec4 uPart;                // pointer parting: strength in scene A, B; radius (px) in scene A, B
 uniform float uTeleport;           // reduced motion: snap to targets
 
 ${NOISE}
@@ -133,6 +134,7 @@ void main() {
   bool useB = uMix > (0.06 + aSeed.x * 0.88);
   int scene = useB ? uSceneB : uSceneA;
   vec4 prm = useB ? uParamB : uParamA;
+  vec2 part = useB ? uPart.yw : uPart.xz;
 
   vec4 T = texelFetch(uShapes, ivec2(id % uTexW, id / uTexW + scene * uRows), 0);
   int code = int(T.z + 0.5);
@@ -225,6 +227,35 @@ void main() {
   acc += toT * (18.0 + 78.0 * w) * w;
   acc += vec2(-toT.y, toT.x) * 0.8 * w * smoothstep(24.0, 320.0, dist);
 
+  // Parting: a pointer passing through a shape opens a path. Its particles
+  // give way in a soft vortex (a radial push with a swirl, fading out
+  // smoothly at the radius) and spring back once it has gone. The push grows
+  // with the spring that holds them, so the opening keeps its size however
+  // firmly the lens has gathered the shape, and it levels off near the
+  // pointer, so particles there are moved aside rather than flung (a
+  // shorter wake that closes sooner). No clean circle: each particle
+  // gives way a little more or less than its neighbours (a sandy edge), the
+  // outline drifts in two slow lobes (angles by multiple-angle formulas, no
+  // atan: undefined at the pointer itself), and behind a moving pointer the
+  // push eases so the path closes in its wake.
+  float calm = 0.0;
+  if (has && part.x > 0.0) {
+    float u = max(1.0 - rm / max(part.y, 1.0), 0.0);
+    calm = min(u * 2.5, 1.0) * uMouseOn * min(part.x, 1.0);
+    float c3 = nd.x * (4.0 * nd.x * nd.x - 3.0);
+    float s3 = nd.y * (3.0 - 4.0 * nd.y * nd.y);
+    float c2 = nd.x * nd.x - nd.y * nd.y;
+    float s2 = 2.0 * nd.x * nd.y;
+    float a1 = uTime * 0.9;
+    float a2 = 1.7 - uTime * 0.6;
+    float lobe = 1.0 + 0.21 * (s3 * cos(a1) + c3 * sin(a1)) + 0.14 * (s2 * cos(a2) + c2 * sin(a2));
+    float give = 0.5 + fract(aSeed.z * 9.7 + aSeed.w * 4.3);
+    float msp = length(uMouseVel);
+    float behind = clamp(-dot(nd, uMouseVel) / max(msp, 1.0), 0.0, 1.0) * min(msp / 400.0, 1.0);
+    float push = min(u * u, 0.36) * 1.05 * part.y * part.x * (18.0 + 78.0 * w) * w * uMouseOn;
+    acc += (nd + tg * 0.5) * push * lobe * give * (1.0 - 0.7 * behind);
+  }
+
   // Excited groups shimmer.
   acc += vec2(sin(uTime * 23.0 + aSeed.y * 80.0), cos(uTime * 19.0 + aSeed.x * 70.0)) * glow * 650.0;
 
@@ -266,6 +297,9 @@ void main() {
   float par = (1.0 - w) * depth * 0.55;
   p.y -= uScrollDelta * par;
   vec2 visVel = v + vec2(0.0, -uScrollDelta / max(dt, 0.001) * par);
+  // Particles the pointer is moving aside draw short: a calm parting rather
+  // than a burst of streaks. They streak again as they flow back.
+  visVel *= 1.0 - 0.65 * calm;
 
   if (w < 0.03 && orbit < 0.05) {
     float m = 40.0;

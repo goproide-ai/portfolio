@@ -875,7 +875,9 @@ export class CarolEngine {
    * once (the click that starts the music also starts the snow; a tab that
    * comes back starts drawing again). Nothing has sounded yet, so the later
    * start is not heard, no note is dropped or crammed in late, and the late
-   * tick stretches the horizon over the stalls that follow. Placing the first
+   * tick takes the horizon straight to MAX_AHEAD for the stalls that follow
+   * (stretching it by the first gap alone still lost notes to the second
+   * stall: two long tasks back to back leave twice the gap). Placing the first
    * bar up front here was measured too (headless Chromium with software
    * WebGL, where the first tick came 1-3 s after play()): it still lost the
    * next bar's downbeat in 7 of 9 starts; moving the start lost nothing in 9.
@@ -922,7 +924,8 @@ export class CarolEngine {
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
     const now = this.ctx.currentTime;
-    this.stoppedAt = mod(Math.max(now, this.since) - this.origin, this.arr.length);
+    // stopped before its first tick, nothing of it was placed or heard: the next one comes in at the same bar line
+    this.stoppedAt = this.fresh ? this.entry : mod(Math.max(now, this.since) - this.origin, this.arr.length);
     const g = s.out.gain;
     hold(g, now);
     g.linearRampToValueAtTime(0, now + fade);
@@ -1010,7 +1013,11 @@ export class CarolEngine {
     if (this.fresh) {
       // the first placement: with less than half the lead-in left, the start moves (see play())
       this.fresh = false;
-      if (this.until - now < LEAD_IN / 2) this.startAt(now);
+      if (this.until - now < LEAD_IN / 2) {
+        this.startAt(now);
+        // more long tasks tend to follow (two back to back leave twice the gap): cover them from the start
+        this.ahead = MAX_AHEAD;
+      }
     }
     const to = now + this.ahead;
     if (to > this.until) {

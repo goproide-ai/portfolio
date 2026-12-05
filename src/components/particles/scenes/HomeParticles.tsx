@@ -32,6 +32,10 @@ export default function HomeParticles({ nameRef, menuRef, hoverRef, onReady, onL
     let nameSigma = 15;
     // Same for the index words: their phone size is a third of the desktop one.
     let indexSigma = 4;
+    // A mouse or pen passing through the name parts the letters (as the first
+    // hero did). Its reach follows the viewport like that one did, and shrinks
+    // with the type on phones, where the name is a third of the size.
+    let nameReach = 170;
     // The display face is only used here; arriving from another page it may
     // still be loading. Builds wait for it a little; if it lands later the
     // letters are redrawn in place (same particles).
@@ -72,11 +76,14 @@ export default function HomeParticles({ nameRef, menuRef, hoverRef, onReady, onL
           lens: 1,
           sigma: 15,
           sharpen: 1,
-          parts: async () => {
+          part: 1.1,
+          parts: async (c) => {
             const el = nameRef.current;
             stale = false;
             if (el) {
-              nameSigma = Math.min(15, (parseFloat(getComputedStyle(el).fontSize) || 136) * 0.11);
+              const fs = parseFloat(getComputedStyle(el).fontSize) || 136;
+              nameSigma = Math.min(15, fs * 0.11);
+              nameReach = Math.min(220, Math.max(120, c.w * 0.12)) * Math.min(1, Math.max(0.3, fs / 136));
               if (!(await fontsFor(el))) stale = true;
             }
             const m = el && elementTextMask(el, "page", { pad: 12 });
@@ -89,6 +96,9 @@ export default function HomeParticles({ nameRef, menuRef, hoverRef, onReady, onL
           lens: 1,
           sigma: 4,
           sharpen: 1,
+          // These words are the only visible copy of the labels: they hold
+          // together under the pointer.
+          part: 0,
           parts: async () => {
             const els = words();
             if (els[0]) indexSigma = Math.max(1.2, Math.min(4, (parseFloat(getComputedStyle(els[0]).fontSize) || 112) * 0.036));
@@ -129,7 +139,7 @@ export default function HomeParticles({ nameRef, menuRef, hoverRef, onReady, onL
         const inIndex = !!mr && mr.top < f.h * 0.62;
         f.setScene(inIndex ? 1 : 0);
         // Scrolling away blows the name apart before it regroups below.
-        f.params(0, { reveal: 0.62 * (1 - clamp01(f.scrollY / (f.h * 0.55))), sigma: nameSigma });
+        f.params(0, { reveal: 0.62 * (1 - clamp01(f.scrollY / (f.h * 0.55))), sigma: nameSigma, partRadius: nameReach });
         f.params(1, { sigma: indexSigma });
 
         const els = words();

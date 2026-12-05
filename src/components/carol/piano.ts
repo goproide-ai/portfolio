@@ -9,8 +9,16 @@
  * - Stiff strings. Steel resists bending, so partial n sounds at
  *   n·f0·√(1 + B·n²), sharper the higher it is. B is 3.8e-4 at middle C and
  *   grows 2.5 times an octave into the treble, where strings are short and
- *   thick for their length. f0 is set so the fundamental itself sits in
- *   equal temperament (A4 = 440): the guitar and bass are tuned there too.
+ *   thick for their length.
+ * - Stretched octaves. So a note's 2nd partial is a little sharper than
+ *   twice its fundamental (1.1 cents at D4, 5.7 at B5), and two notes an
+ *   octave apart in equal temperament beat there, several times a second in
+ *   the treble. The piano is tuned as a tuner tunes one: A#3 to A4 in equal
+ *   temperament (A4 = 440 Hz, where the guitar and bass are tuned too), and
+ *   every octave out from there so that the lower note's 2nd partial meets
+ *   the upper note's fundamental. The treble rises to +3.2 cents at B5,
+ *   +8.9 at B6 (+13 at E7); the bass falls by under a cent down to C3 (2 at
+ *   A0).
  * - The hammer strikes about 1/8 of the way along the string, so partials
  *   with a node near the strike point (the 8th, the 16th) are thin. Its
  *   felt and the string's own impedance tilt the spectrum down 6 dB an
@@ -38,18 +46,35 @@
  *   1.5-3 ms the hammer stays on the string. It is much of what tells a
  *   piano from a music box, above all in the treble.
  *
- * Everything is seeded by the pitch, so a note is identical every time and
- * at every sample rate. Partials stop being computed once they are 90 dB
- * down, sit at most at 0.45 × the sample rate, and are turned by recursive
- * rotations rather than Math.sin, so a two-second note costs a few ms.
+ * Everything is seeded by the pitch, so a note is identical every time.
+ * Partials stop being computed once they are 90 dB down, sit at most at
+ * 0.45 × the sample rate, and are turned by recursive rotations rather than
+ * Math.sin, so a two-second note costs a few ms.
+ *
+ * Inputs. `midi` may be fractional. Every key of the keyboard, A0 (21) to C8
+ * (108), plays; the notes are voiced and checked from C3 to E7 (PIANO_LOW to
+ * PIANO_HIGH), and outside that the register curves are held at those ends.
+ * A pitch off the keyboard, or one that is not a finite number, is a silent
+ * note: a short buffer of zeros, no shelf, no damper. A velocity is read the
+ * same way everywhere: clamped to 0..1, NaN as 0.
+ *
+ * Cost. A note's buffer is about 1.1 MB at 48 kHz in the middle of the
+ * keyboard (6 s, less in the treble), the medley's 22 pitches 17 MB, and they
+ * take about 0.1 s to compute with a warm JIT and 0.15-0.2 s on a fresh page,
+ * 30-45 ms of it for the first note. So fill them in the order the music
+ * first needs them and start once the first few are done; pass `hold` to
+ * pianoLength to shorten the damped ones; and better still fill them in a
+ * Web Worker (nothing here needs the DOM) and transfer the arrays. On the
+ * main thread pianoJob's step() keeps to its budget (3 ms by default) but
+ * for garbage collection and compilation pauses.
  *
  * What the engine needs:
  *   pianoLength(midi, sampleRate, hold?)  samples to allocate per pitch
- *   pianoInto(data, midi, sampleRate)     fills a buffer at once, or
- *   pianoJob(...).step(budgetMs)          in slices, without long tasks
+ *   pianoJob(...).step(budgetMs)          fills them in slices, without long tasks, or
+ *   pianoInto(data, midi, sampleRate)     at once
  *   pianoGain(velocity)                   the note's gain
  *   pianoShelf(midi, velocity)            its high-shelf filter (null: none)
- *   pianoDamper(midi)                     the release time constant (0: no damper)
+ *   pianoDamper(midi)                     the release time constant (null: no damper, let it ring)
  */
 
 // ─── Small helpers ────────────────────────────────────────────────────────
@@ -59,8 +84,20 @@ const hz = (midi: number) => 440 * Math.pow(2, (midi - 69) / 12);
 const cents = (c: number) => Math.pow(2, c / 1200);
 const dbToAmp = (db: number) => Math.pow(10, db / 20);
 
+/** Notes are voiced and checked from C3 to E7; outside that the register curves are held at their ends. */
+export const PIANO_LOW = 48;
+export const PIANO_HIGH = 100;
+
+/** The keyboard, A0 to C8: a pitch off it (or not a number) is a silent note. */
+const KEY_LOW = 21;
+const KEY_HIGH = 108;
+const onKeyboard = (midi: number) => midi >= KEY_LOW && midi <= KEY_HIGH;
+
 /** Octaves above middle C, the unit every register curve below is written in. */
-const octave = (midi: number) => (clamp(midi, 21, 108) - 60) / 12;
+const octave = (midi: number) => (clamp(midi, PIANO_LOW, PIANO_HIGH) - 60) / 12;
+
+/** A velocity as every function here reads it: 0..1, NaN as 0 (so Infinity is 1). */
+const velocityOf = (v: number) => (v > 0 ? (v < 1 ? v : 1) : 0);
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -96,13 +133,12 @@ function now(): number {
 
 // ─── The instrument ───────────────────────────────────────────────────────
 
-/** Notes are voiced and checked from C3 to E7; outside that the register curves are held at their ends. */
-export const PIANO_LOW = 48;
-export const PIANO_HIGH = 100;
-
 /** Inharmonicity at middle C, and how much it grows an octave into the treble. */
 const B_C4 = 3.8e-4;
 const B_PER_OCTAVE = 2.5;
+
+/** The tuning's fixed point, A4 = 440 Hz: it and the octave under it (A#3-A4) are in equal temperament. */
+const TUNED = 69;
 
 /** Where the hammer strikes, as a fraction of the speaking length. */
 const STRIKE = 0.122;
@@ -196,7 +232,12 @@ interface Design {
 }
 
 export interface PianoOptions {
-  /** 0..1: how hard the hammer strikes (default 1; the engine darkens softer notes with pianoShelf) */
+  /**
+   * 0..1: how hard the hammer strikes (default 1). It sets the spectrum
+   * only: the note keeps the level of a full-velocity one, which pianoGain
+   * scales (the engine plays the full-velocity buffer through pianoGain and
+   * pianoShelf instead). NaN counts as 0, as everywhere here.
+   */
   velocity?: number;
   /** for tests: only the strings or only the knock */
   parts?: "all" | "strings" | "knock";
@@ -204,6 +245,34 @@ export interface PianoOptions {
 
 export function inharmonicity(midi: number): number {
   return B_C4 * Math.pow(B_PER_OCTAVE, octave(midi));
+}
+
+/** Cents by which a note's 2nd partial sits above twice its fundamental: how much wider the octave above it is tuned. */
+function octaveWidth(midi: number): number {
+  const B = inharmonicity(midi);
+  return 600 * Math.log2((1 + 4 * B) / (1 + B));
+}
+
+/**
+ * The tuning, in cents from equal temperament: A#3-A4 as they are, each
+ * octave up from there wider by the octave width of the note under it, and
+ * each octave down narrower by its own, so that any two notes an octave
+ * apart share the frequency where the lower one's 2nd partial and the upper
+ * one's fundamental meet.
+ */
+function stretch(midi: number): number {
+  let s = 0;
+  let m = midi;
+  // the keyboard is at most four octaves either side; the counts only bound the loops
+  for (let k = 0; k < 8 && m > TUNED; k++) {
+    m -= 12;
+    s += octaveWidth(m);
+  }
+  for (let k = 0; k < 8 && m <= TUNED - 12; k++) {
+    s -= octaveWidth(m);
+    m += 12;
+  }
+  return s;
 }
 
 /** The hammer's contact low-pass for this pitch and velocity, Hz. */
@@ -231,10 +300,11 @@ function energy(modes: Mode[], w: number): number {
   return e / 2;
 }
 
+/** The note's layout; midi must be on the keyboard and velocity in 0..1. */
 function design(midi: number, sampleRate: number, velocity: number): Design {
   const key = Math.round(midi);
   const x = octave(midi);
-  const f1 = hz(midi);
+  const f1 = hz(midi) * cents(stretch(midi));
   const B = inharmonicity(midi);
   const f0 = f1 / Math.sqrt(1 + B);
   const limit = BAND * sampleRate;
@@ -248,7 +318,8 @@ function design(midi: number, sampleRate: number, velocity: number): Design {
   // motion is shared unevenly between two modes (share q to the flatter
   // one), which sit either side of the true pitch so that their power-
   // weighted pitch is the true one: the aftersound is as much in tune as
-  // the prompt sound. The uneven share keeps their beat gentle (4-8 dB).
+  // the prompt sound. The uneven share keeps their beat gentle: under
+  // 10 dB peak to peak on the first partials, about 1 dB at C3.
   const spread = 0.5 + 1.3 * hash01(key, 0, 1);
   const q = 0.7 + 0.12 * hash01(key, 0, 2);
   const power = q * q + (1 - q) * (1 - q);
@@ -459,7 +530,14 @@ function play(d: Float32Array, v: Voice, from: number, to: number) {
   }
 }
 
-/** The hammer's noise: seeded white noise through a band-pass (RBJ), a 0.3 ms rise and a fast decay. */
+/**
+ * The hammer's noise: seeded white noise through a band-pass (RBJ), a
+ * one-pole low-pass an octave and a half above it (wood, not hiss), a 0.3 ms
+ * rise and a fast decay. A Butterworth low-pass far above the knock's band,
+ * at 12 kHz (lower at rates under 40 kHz: 0.3 × the rate), keeps it out of
+ * the top of the spectrum at any sample rate; under 4 kHz, where the knock
+ * is, it takes off at most 0.04 dB (0.2 dB at 22.05 kHz).
+ */
 function knockInto(d: Float32Array, k: Knock, sr: number, seed: number) {
   const n = Math.min(d.length, Math.ceil(10 * k.tau * sr));
   const w = (2 * Math.PI * Math.min(k.hz, 0.4 * sr)) / sr;
@@ -473,13 +551,25 @@ function knockInto(d: Float32Array, k: Knock, sr: number, seed: number) {
   const rng = mulberry32(seed);
   const rise = Math.exp(-1 / (0.0003 * sr));
   const fall = Math.exp(-1 / (k.tau * sr));
-  // and a one-pole low-pass an octave and a half up: wood, not hiss
   const lp = 1 - Math.exp((-2 * Math.PI * Math.min(2.8 * k.hz, 0.2 * sr)) / sr);
+  // the Butterworth (RBJ low-pass, Q = 1/√2)
+  const wt = (2 * Math.PI * Math.min(12000, 0.3 * sr)) / sr;
+  const at = Math.sin(wt) / Math.SQRT2;
+  const ct = Math.cos(wt);
+  const t0 = (1 - ct) / 2 / (1 + at);
+  const t1 = (1 - ct) / (1 + at);
+  const t2 = t0;
+  const u1 = (-2 * ct) / (1 + at);
+  const u2 = (1 - at) / (1 + at);
   let x1 = 0;
   let x2 = 0;
   let y1 = 0;
   let y2 = 0;
   let z = 0;
+  let z1 = 0;
+  let z2 = 0;
+  let o1 = 0;
+  let o2 = 0;
   let up = 1;
   let down = gain;
   for (let i = 0; i < n; i++) {
@@ -490,10 +580,26 @@ function knockInto(d: Float32Array, k: Knock, sr: number, seed: number) {
     y2 = y1;
     y1 = y;
     z += lp * (y - z);
-    d[i] += z * (1 - up) * down;
+    const o = t0 * z + t1 * z1 + t2 * z2 - u1 * o1 - u2 * o2;
+    z2 = z1;
+    z1 = z;
+    o2 = o1;
+    o1 = o;
+    d[i] += o * (1 - up) * down;
     up *= rise;
     down *= fall;
   }
+}
+
+/** The hammer's contact, a raised-cosine rise from silence, and a fade at the end so a buffer that runs out never clicks. */
+function shapeEnds(d: Float32Array, riseSeconds: number, sr: number) {
+  const n = d.length;
+  // the rise takes at most half of a buffer shorter than it, the fade the rest
+  const rise = Math.min(Math.max(2, Math.round(riseSeconds * sr)), Math.ceil(n / 2));
+  for (let i = 0; i < rise; i++) d[i] *= 0.5 - 0.5 * Math.cos((Math.PI * i) / rise);
+  const fade = Math.min(n - rise, Math.round(FADE * sr));
+  for (let j = 0; j < fade; j++) d[n - 1 - j] *= 0.5 - 0.5 * Math.cos((Math.PI * j) / fade);
+  if (n > 0) d[n - 1] = 0;
 }
 
 // ─── Public API ───────────────────────────────────────────────────────────
@@ -501,27 +607,36 @@ function knockInto(d: Float32Array, k: Knock, sr: number, seed: number) {
 /** Seconds a damped note needs after its key is released: the damper's 7 time constants (-60 dB). */
 function releaseTail(midi: number): number {
   const tau = pianoDamper(midi);
-  return tau > 0 ? 7 * tau : Infinity;
+  return tau === null ? Infinity : 7 * tau;
 }
 
 /**
  * How long a buffer for this pitch should be, in seconds: the note's own
  * decay to 60 dB under its strongest partial plus the end fade, at most
  * 6 s. With `hold` (the longest the engine will ever hold this key down,
- * s) a damped note stops at the hold plus its damper's tail.
+ * s) a damped note stops at the hold plus its damper's tail; a hold that is
+ * not a number of seconds (NaN, negative) is ignored. A silent note (off the
+ * keyboard) gets the fade alone.
  */
 export function pianoSeconds(midi: number, hold = Infinity): number {
+  if (!onKeyboard(midi)) return FADE;
   const natural = design(midi, 48000, 1).natural + FADE;
-  return Math.min(MAX_SECONDS, natural, hold + releaseTail(midi) + FADE);
+  const held = hold >= 0 ? hold : Infinity;
+  return Math.min(MAX_SECONDS, natural, held + releaseTail(midi) + FADE);
 }
 
-/** pianoSeconds() in samples at this rate. */
+/** pianoSeconds() in samples at this rate (at least 1). */
 export function pianoLength(midi: number, sampleRate: number, hold?: number): number {
-  return Math.max(1, Math.ceil(pianoSeconds(midi, hold) * sampleRate));
+  const n = Math.ceil(pianoSeconds(midi, hold) * sampleRate);
+  return n > 1 && n < Infinity ? n : 1;
 }
 
 export interface PianoJob {
-  /** Computes for about budgetMs (always at least one slice of work); true once the note is complete. */
+  /**
+   * Works for about budgetMs (3 by default; always at least one slice, each
+   * under 0.1 ms once compiled), then returns: true once the note is
+   * complete.
+   */
   step(budgetMs?: number): boolean;
   /** true once every sample of the note is in the buffer */
   readonly done: boolean;
@@ -529,41 +644,63 @@ export interface PianoJob {
 
 /** Samples per slice of work: a partial's three modes over 8192 samples take well under 0.1 ms. */
 const SLICE = 8192;
+/** Samples cleared per slice. */
+const CLEAR = 65536;
 
 /**
- * Prepares one note for `data` (any length: see pianoLength) without
- * computing it yet; step() fills it a slice at a time. The buffer is only
- * whole once done is true. Slicing never changes the result.
+ * Takes one note for `data` (any length: see pianoLength) and does nothing
+ * yet: step() lays the note out, clears the buffer and fills it, a slice at
+ * a time, so no step runs much past its budget. The buffer is only whole
+ * once done is true. Slicing never changes the result.
  */
 export function pianoJob(data: Float32Array, midi: number, sampleRate: number, options: PianoOptions = {}): PianoJob {
   const sr = sampleRate;
-  const v = Number.isFinite(options.velocity) ? clamp(options.velocity as number, 0, 1) : 1;
+  const v = options.velocity === undefined ? 1 : velocityOf(options.velocity);
   const parts = options.parts ?? "all";
   const n = data.length;
-  const plan = design(midi, sr, v);
-  const floor = plan.top * dbToAmp(FLOOR_DB);
+  const audible = onKeyboard(midi) && sr > 0 && sr < Infinity;
+  let plan: Design | null = null;
   const voices: Voice[] = [];
-  if (parts !== "knock") {
-    for (const p of plan.partials) {
-      const voice = voiceOf(p.modes, sr, n, floor);
-      if (voice) voices.push(voice);
-    }
-  }
-  if (parts !== "strings") {
-    for (const m of plan.thump) {
-      const voice = voiceOf([m], sr, n, floor);
-      if (voice) voices.push(voice);
-    }
-  }
-  data.fill(0);
+  let stage = 0;
   let which = 0;
   let at = 0;
-  let stage = 0;
   let finished = false;
 
-  /** One slice of work; false when there is none left. */
+  /** One slice of work; false once there is none left. */
   const slice = (): boolean => {
     if (stage === 0) {
+      // the layout: partials, modes and where each falls silent
+      if (audible) {
+        plan = design(midi, sr, v);
+        const floor = plan.top * dbToAmp(FLOOR_DB);
+        if (parts !== "knock") {
+          for (const p of plan.partials) {
+            const voice = voiceOf(p.modes, sr, n, floor);
+            if (voice) voices.push(voice);
+          }
+        }
+        if (parts !== "strings") {
+          for (const m of plan.thump) {
+            const voice = voiceOf([m], sr, n, floor);
+            if (voice) voices.push(voice);
+          }
+        }
+      }
+      stage = 1;
+      return true;
+    }
+    if (stage === 1) {
+      // whatever the buffer held, the note starts from silence
+      const to = Math.min(n, at + CLEAR);
+      data.fill(0, at, to);
+      at = to;
+      if (at >= n) {
+        stage = 2;
+        at = 0;
+      }
+      return true;
+    }
+    if (stage === 2) {
       if (which < voices.length) {
         const voice = voices[which];
         const end = voice.end[0];
@@ -576,22 +713,16 @@ export function pianoJob(data: Float32Array, midi: number, sampleRate: number, o
         }
         return true;
       }
-      stage = 1;
+      stage = 3;
     }
-    if (stage === 1) {
-      if (parts !== "strings") knockInto(data, plan.knock, sr, Math.round(midi) * 7919 + 101);
-      stage = 2;
+    if (stage === 3) {
+      if (plan && parts !== "strings") knockInto(data, plan.knock, sr, Math.round(midi) * 7919 + 101);
+      stage = 4;
       return true;
     }
-    if (stage === 2) {
-      // the hammer's contact: a raised-cosine rise from silence
-      const rise = Math.min(n, Math.max(2, Math.round(plan.rise * sr)));
-      for (let i = 0; i < rise; i++) data[i] *= 0.5 - 0.5 * Math.cos((Math.PI * i) / rise);
-      // and a buffer that runs out never clicks
-      const fade = Math.min(n - rise, Math.round(FADE * sr));
-      for (let j = 0; j < fade; j++) data[n - 1 - j] *= 0.5 - 0.5 * Math.cos((Math.PI * j) / fade);
-      if (fade > 0) data[n - 1] = 0;
-      stage = 3;
+    if (stage === 4) {
+      if (plan) shapeEnds(data, plan.rise, sr);
+      stage = 5;
       finished = true;
     }
     return false;
@@ -601,7 +732,7 @@ export function pianoJob(data: Float32Array, midi: number, sampleRate: number, o
     get done() {
       return finished;
     },
-    step(budgetMs = 4) {
+    step(budgetMs = 3) {
       if (finished) return true;
       const t0 = now();
       do {
@@ -618,21 +749,21 @@ export function pianoInto(data: Float32Array, midi: number, sampleRate: number, 
   while (!job.step(Infinity));
 }
 
-/** The partials of a note as the generator lays them out (for tests and measurements). */
+/** The partials of a note as the generator lays them out (for tests and measurements; none for a silent note). */
 export function pianoPartials(midi: number, sampleRate: number, velocity = 1): PianoPartial[] {
-  return design(midi, sampleRate, velocity).partials;
+  return onKeyboard(midi) ? design(midi, sampleRate, velocityOf(velocity)).partials : [];
 }
 
 // ─── Playing it ───────────────────────────────────────────────────────────
 
 /**
- * The gain for a note of this velocity (0..1). The hammer hands the string
- * a momentum in proportion to its speed, so the low partials grow in
- * proportion; the upper partials' extra growth with a harder blow is the
- * brightness pianoShelf takes away from softer notes.
+ * The gain for a note of this velocity (clamped to 0..1, NaN as 0). The
+ * hammer hands the string a momentum in proportion to its speed, so the low
+ * partials grow in proportion; the upper partials' extra growth with a
+ * harder blow is the brightness pianoShelf takes away from softer notes.
  */
 export function pianoGain(velocity: number): number {
-  return Number.isFinite(velocity) ? clamp(velocity, 0, 1) : 0;
+  return velocityOf(velocity);
 }
 
 export interface PianoShelf {
@@ -645,28 +776,31 @@ export interface PianoShelf {
 /**
  * The filter that turns the full-velocity buffer into a softer blow: a
  * BiquadFilter of type "highshelf" with this frequency and gain (null at
- * full velocity: no filter). A softer blow moves the hammer's contact
- * low-pass from `hard` down to `soft`, a change of
+ * full velocity, and for a silent note: no filter). A softer blow moves the
+ * hammer's contact low-pass from `hard` down to `soft`, a change of
  * √((1 + (f/hard)⁴) / (1 + (f/soft)⁴)), and that is exactly the magnitude
  * of Web Audio's high shelf (its slope S is 1) at √(soft·hard) with a gain
  * of 40·log10(soft/hard) dB.
  */
 export function pianoShelf(midi: number, velocity: number): PianoShelf | null {
-  if (!(velocity < 1)) return null;
+  const v = velocityOf(velocity);
+  if (v >= 1 || !onKeyboard(midi)) return null;
   const hard = contactHz(midi, 1);
-  const soft = contactHz(midi, velocity);
+  const soft = contactHz(midi, v);
   return { frequency: Math.sqrt(soft * hard), gain: 40 * Math.log10(soft / hard) };
 }
 
 /**
  * The damper: when the key is released, ramp the note's gain to 0 with
- * this time constant (setTargetAtTime), so it is 60 dB down in 7 of them:
- * about 0.3 s in the middle of the keyboard, 0.14 s by E6. Felt on long,
- * heavy strings takes longer to stop them. 0 from F6 up, where a grand has
- * no dampers: let the note ring out on its own.
+ * this time constant, setTargetAtTime(0, release, tau), so it is 60 dB down
+ * in 7 of them: 0.3 s at middle C, 0.15 s by E6. Felt on long, heavy
+ * strings takes longer to stop them. null from F6 up, where a grand has no
+ * dampers, and for a silent note: then do not call setTargetAtTime at all
+ * (a time constant of 0 would cut the note off with a click) but let the
+ * buffer play to its end.
  */
-export function pianoDamper(midi: number): number {
-  if (!(Math.round(midi) <= TOP_DAMPER)) return 0;
+export function pianoDamper(midi: number): number | null {
+  if (!onKeyboard(midi) || Math.round(midi) > TOP_DAMPER) return null;
   const t60 = 0.3 * Math.pow(2, -0.45 * octave(midi));
   return t60 / 6.91;
 }

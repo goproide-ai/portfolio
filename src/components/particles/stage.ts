@@ -21,6 +21,12 @@ export interface SceneParams {
   sigma: number;
   /** how much the lens removes the diffusion noise, 0..1 */
   sharpen: number;
+  /** a mouse or pen passing through the shape parts its particles in a soft
+   *  vortex, opening a path that closes behind it: 0 (none) .. 1 (an opening
+   *  of about 0.38 x partRadius under a resting pointer; more opens wider) */
+  part: number;
+  /** reach of that parting, px (0: the page's mouseRadius) */
+  partRadius: number;
 }
 
 export interface BuildCtx {
@@ -45,7 +51,10 @@ export interface MouseState {
   /** 0..1, eases in/out as the pointer enters/leaves */
   on: number;
   present: boolean;
+  /** not a mouse: a finger or a pen */
   touch: boolean;
+  /** a finger (whose drags scroll the page), not a mouse or pen */
+  finger: boolean;
   /** seconds since the last pointer movement */
   idle: number;
   /** true once the visitor has moved a pointer at all */
@@ -358,7 +367,7 @@ export class ParticleStage {
   private trail: HTMLCanvasElement;
   private tctx: CanvasRenderingContext2D;
   private fadeAcc = 0;
-  private mouse: MouseState = { x: -9999, y: -9999, vx: 0, vy: 0, on: 0, present: false, touch: false, idle: 999, moved: false };
+  private mouse: MouseState = { x: -9999, y: -9999, vx: 0, vy: 0, on: 0, present: false, touch: false, finger: false, idle: 999, moved: false };
   private rawMouse = { x: -9999, y: -9999, t: 0, inside: false };
   private lastMouse = { x: 0, y: 0 };
   private roadLast = { x: 0, y: 0, ok: false };
@@ -502,17 +511,18 @@ export class ParticleStage {
     this.handlers.push([target, type, fn, opts]);
   }
 
-  /** `fresh`: this input can bring the pointer back after it was gone (a
-   *  press, a mouse or pen move, another finger); a finger that only drags
-   *  on cannot (see touchAt). */
-  private pointerAt(x: number, y: number, touch: boolean, fresh = true) {
+  /** `kind`: the pointer type ("mouse", "pen", "touch"). `fresh`: this input
+   *  can bring the pointer back after it was gone (a press, a mouse or pen
+   *  move, another finger); a finger that only drags on cannot (see touchAt). */
+  private pointerAt(x: number, y: number, kind: string, fresh = true) {
     const now = performance.now();
     this.rawMouse.x = x;
     this.rawMouse.y = y;
     this.rawMouse.t = now;
     if (!this.rawMouse.inside && fresh) this.reentry = true;
     this.rawMouse.inside = true;
-    this.mouse.touch = touch;
+    this.mouse.touch = kind !== "mouse";
+    this.mouse.finger = kind === "touch";
     if (!this.mouse.moved) {
       this.mouse.x = x;
       this.mouse.y = y;
@@ -534,7 +544,7 @@ export class ParticleStage {
   private touchAt(t: Touch, ox: number, oy: number) {
     const fresh = t.identifier !== this.touchId;
     this.touchId = t.identifier;
-    this.pointerAt(t.clientX + ox, t.clientY + oy, true, fresh);
+    this.pointerAt(t.clientX + ox, t.clientY + oy, "touch", fresh);
   }
 
   /**
@@ -556,13 +566,13 @@ export class ParticleStage {
 
   private bind() {
     const passive = { passive: true } as AddEventListenerOptions;
-    this.on(window, "pointermove", ((e: PointerEvent) => this.pointerAt(e.clientX, e.clientY, e.pointerType !== "mouse")) as EventListener, passive);
+    this.on(window, "pointermove", ((e: PointerEvent) => this.pointerAt(e.clientX, e.clientY, e.pointerType)) as EventListener, passive);
     this.on(window, "pointerdown", ((e: PointerEvent) => {
       // A new touch starts where the finger lands, even while a mouse rests
       // on the page (the pointer never left, so nothing else would snap it).
       // (Not a second finger, nor a hovering pen that touches down.)
       if (e.pointerType === "touch" && e.isPrimary) this.reentry = true;
-      this.pointerAt(e.clientX, e.clientY, e.pointerType !== "mouse");
+      this.pointerAt(e.clientX, e.clientY, e.pointerType);
       this.pressStart(e, e.clientX, e.clientY);
     }) as EventListener, passive);
     this.on(window, "pointerup", ((e: PointerEvent) => this.pressEnd(e, e.clientX, e.clientY)) as EventListener, passive);
@@ -711,6 +721,8 @@ export class ParticleStage {
       lens: s.lens ?? 1,
       sigma: s.sigma ?? 0,
       sharpen: s.sharpen ?? 0,
+      part: s.part ?? 0,
+      partRadius: s.partRadius ?? 0,
     }));
     this.mixer.reset(0);
     const pal = next.palette ?? DEFAULT_PALETTE;
@@ -787,14 +799,14 @@ export class ParticleStage {
       const off = () => iframe.getBoundingClientRect();
       const move = (e: PointerEvent) => {
         const r = off();
-        this.pointerAt(e.clientX + r.left, e.clientY + r.top, e.pointerType !== "mouse");
+        this.pointerAt(e.clientX + r.left, e.clientY + r.top, e.pointerType);
       };
       const down = (e: PointerEvent) => {
         const r = off();
         // (a new touch snaps, as on the page; in the frame this also covers
         // a finger lifted after a scroll, which nothing here reports)
         if (e.pointerType === "touch" && e.isPrimary) this.reentry = true;
-        this.pointerAt(e.clientX + r.left, e.clientY + r.top, e.pointerType !== "mouse");
+        this.pointerAt(e.clientX + r.left, e.clientY + r.top, e.pointerType);
         this.pressStart(e, e.clientX + r.left, e.clientY + r.top);
       };
       const up = (e: PointerEvent) => {
@@ -1127,6 +1139,11 @@ export class ParticleStage {
 
     const pa = this.paramsFor(this.mixer.a);
     const pb = this.paramsFor(this.mixer.b);
+    // Parting follows a mouse or pen: a finger drag is a page scroll, and
+    // reduced motion keeps the shapes still.
+    const partOn = this.reduced || m.finger ? 0 : 1;
+    const qa = this.partFor(this.mixer.a);
+    const qb = this.partFor(this.mixer.b);
     let flow = this.opt("flow");
     // A phone sees a narrow slice of the noise field, so the loose particles
     // would pile into one or two banks; a finer field keeps several filaments.
@@ -1165,6 +1182,7 @@ export class ParticleStage {
       mouseK: this.opt("mouseStrength"),
       clump: clamp(this.opt("clump"), 0, 1),
       orbit,
+      part: [qa[0] * partOn, qb[0] * partOn, qa[1], qb[1]],
       teleport: reduced,
       sweep: [sweepX, 70],
     });
@@ -1236,6 +1254,16 @@ export class ParticleStage {
     const r = reveal * this.revealMul;
     const l = lens * this.revealMul;
     return [r, l, o.sigma ?? base.sigma, o.sharpen ?? base.sharpen];
+  }
+
+  /** pointer parting of scene i: strength, radius (px) */
+  private partFor(i: number): [number, number] {
+    const base = this.sceneParams[i];
+    if (!base) return [0, 1];
+    const o = this.overrides[i] ?? {};
+    const k = Math.max(0, o.part ?? base.part);
+    const r = o.partRadius ?? base.partRadius;
+    return [k, r > 0 ? r : Math.max(1, this.opt("mouseRadius"))];
   }
 
   private updateTrail(dt: number) {
