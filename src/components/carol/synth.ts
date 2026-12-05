@@ -65,22 +65,34 @@ const RIT_END = 90;
 const RING = 3;
 const AIR = 1.5;
 /**
- * A music box tine struck again while it still rings is damped first: its
- * release starts this long before the new strike and dies away with this
- * time constant (see Arranger.finish()).
+ * A music box tine struck again while it still sounds is damped first: the
+ * damper falls on it this long before the new strike and silences it with
+ * this time constant (see Arranger.finish()).
  */
 const DAMP_EARLY = 0.007;
 const DAMP_TAU = 0.002;
-/** Seconds after a re-struck tine's strike when its start phase is judged (see CarolEngine.strikePhases()). */
-const STRIKE_CHECK = [0.005, 0.02, 0.045];
 /**
- * When a re-struck tine still rings into the next note of its line, that note's onset is judged too: at
- * these seconds after its strike, and only where it comes out more than NEXT_SLACK (3 dB, as the natural
- * log of a power ratio) below a fresh strike, as the two beat whatever the phase (see
- * CarolEngine.strikePhases()).
+ * When the start phase of a re-struck tine is judged (see Tuner.partialPhase()), in ms after its
+ * strike and after the strike of the next note of its line: every 5 ms from 2 ms on, through the onset
+ * and the first 235 ms of the sustain, and the attack at 4, 10 and 30 ms.
  */
-const NEXT_CHECK = [0.004, 0.008];
-const NEXT_SLACK = 0.69;
+const LISTEN = [4, 10, 30, 235, ...Array.from({ length: 47 }, (_, i) => 2 + 5 * i)].sort((a, b) => a - b);
+const ATTACK = [4, 10, 30];
+/** dB off a fresh strike that the attack may come out, louder or quieter, before it counts against a phase. */
+const ATTACK_TOL = 1.5;
+/** dB under a fresh strike that the new note may sink to at any of those instants before it counts, FLOOR_WEIGHT for each dB further down. */
+const FLOOR = -2.5;
+const FLOOR_WEIGHT = 0.25;
+/** The next note's onset, early and late sustain (ms after its strike), each judged by its lowest point... */
+const STRETCHES = [
+  [2, 50],
+  [50, 120],
+  [120, 236],
+];
+/** ...which may sink this many dB under the same stretch's with the damper alone (or a fresh strike's, if that is lower) before it counts. */
+const NEXT_SLACK = 2.5;
+/** Start phases are worked out ahead of time in slices of about this many ms (see CarolEngine.plan()). */
+const PHASE_SLICE = 4;
 /**
  * How long the ear listens to a music box note at once: the sigma of a Gaussian window as wide as a
  * critical band around 1 kHz. Two notes a step or so apart fall in one band, and beat.
@@ -168,6 +180,14 @@ const LEAD_IN = 0.1;
  * its start moves instead: see play().)
  */
 const LATE = 0.08;
+/**
+ * A play-through whose start moves waits for the worker that works out start
+ * phases to come up (see CarolEngine.waiting()), but for no longer than this
+ * after the worker was started (seconds): one that has not answered by then
+ * is left to come up while the music plays, and if the first notes need
+ * start phases meanwhile, the main thread works them out after all.
+ */
+const WORKER_WAIT = 3;
 
 // ─── The arrangement, as data ─────────────────────────────────────────────
 
@@ -192,11 +212,11 @@ interface Ev {
   up?: boolean;
   /** bongo: the high drum */
   hi?: boolean;
-  /** box: time constant of the release, which starts when the written length is up (or at damp) */
+  /** box: time constant of the release, which starts when the written length is up (a damper that falls sooner takes its place: see tine()) */
   rel?: number;
-  /** box: seconds after the strike when the release starts, if that comes before the written length is up (see Arranger.finish()) */
+  /** box, when the next note of its line is at the same pitch: seconds after the strike when the damper falls on the tine, DAMP_EARLY before that note (see Arranger.finish() and tine()) */
   damp?: number;
-  /** box, struck again while its tine still rings: the strike before it at this pitch (see Arranger.finish()) */
+  /** box, when the note before it in its line is at the same pitch (struck again): that note (see Arranger.finish()) */
   prev?: Ev;
   /** box, struck again: the next note of its line, at another pitch, which it rings into (see Arranger.finish()) */
   after?: Ev;
@@ -420,24 +440,29 @@ class Arranger {
     // then: two copies of one sine cancel each other out wherever their
     // phases oppose, and an old note left to fade from the new strike on
     // (over 35 ms) was still at three quarters of its level 10 ms in, so a
-    // quarter of the repeated notes lost 6-13 dB of their attack. Like the
-    // damper of a real music box, the old note is damped DAMP_EARLY before
-    // the new strike, which finds the tine 30 dB down. The room still rings,
+    // quarter of the 109 repeated notes lost more than 6 dB of their attack
+    // in one ear, up to 17 dB at 44.1 kHz and 20 dB at 48 kHz (measured as
+    // in CarolEngine.strikePhases()). Like the damper of a real music box,
+    // a tine still sounding DAMP_EARLY before the new strike is damped
+    // there, and the new strike finds it 30 dB down. One whose written
+    // length is up sooner is released then as usual (rel), and the damper
+    // only takes what is left of it (see tine()). The room still rings,
     // though: the reverb's echo of the earlier strikes at that pitch, which
-    // differs between the ears, was measured at up to almost the level of
-    // the new strike's fundamental in one ear, and with every strike
-    // starting its partials at phase 0 some repeated notes still lost 7-13
-    // dB of their attack in one ear. So the new note learns which strike
-    // came before it at its pitch (prev), and starts each partial in the
-    // phase that keeps it closest to a fresh strike against that echo (see
-    // CarolEngine.strikePhases()): 10 ms in, no repeat then comes out more
-    // than 2 dB below a fresh strike in either ear, though one phase has to
-    // serve both ears, and a few come out up to 4 dB louder in one of them.
-    // That phase also decides where the tine, still ringing, beats against
-    // the next note of its line (after) when that one is a step or so away;
-    // chosen for the repeat alone, it dropped some of those notes' first
-    // milliseconds into a trough of the beat, 20-30 dB down in one ear, so
-    // their onsets have a say in it too.
+    // differs between the ears, comes up to the level of the new strike's
+    // fundamental in one ear, and with every strike starting its partials
+    // at phase 0, 10 and 21 of the repeated notes (44.1 and 48 kHz) still
+    // lost more than 6 dB of their attack in one ear, up to 11 and 17 dB.
+    // So the new note learns which strike came before it at its pitch in
+    // its own line (prev), and starts each partial in the phase that keeps
+    // it, over its first 235 ms, closest to a fresh strike against the echo
+    // of that run of strikes: its attack now comes out within -2.2..+3.0
+    // and -2.2..+3.8 dB of a fresh strike. That phase also decides where
+    // the tine, still ringing, beats against the next note of its line
+    // (after) when that one is a step or so away, so that note has a say in
+    // it too (see CarolEngine.strikePhases() for what the model hears and
+    // what it achieves). The same pitch struck in the other line, or
+    // earlier in this one with another note between (A-B-A), rings on as
+    // well, and is not part of the model.
     // A note before a breath rings on; everything else overlaps its
     // neighbour a little.
     for (const voice of ["lead", "harmony"] as const) {
@@ -447,11 +472,10 @@ class Arranger {
         if (e.prev && next && next.midi !== e.midi) e.after = next;
         if (e.rel !== undefined) return;
         if (next && next.midi === e.midi) {
-          e.rel = DAMP_TAU;
-          e.damp = Math.min(e.dur, next.t - e.t - DAMP_EARLY);
+          e.damp = next.t - e.t - DAMP_EARLY;
           next.prev = e;
-        } else if (!next || next.t - (e.t + e.dur) > 0.2) e.rel = 0.5;
-        else e.rel = 0.2;
+        }
+        e.rel = !next || next.t - (e.t + e.dur) > 0.2 ? 0.5 : 0.2;
       });
     }
 
@@ -662,22 +686,61 @@ const RATIOS = [1, 2, 3, 4.16];
 const PARTIALS = [1, 0.3, 0.12, 0.06];
 
 /**
- * Partial k of a music box note, in seconds after its strike: how fast it decays (tau), how fast it dies
- * away once its release starts at `end` (rel), and when it is gone (stop). This is what box() schedules.
+ * Partial k of a music box note, in seconds after its strike: how fast it decays (tau), when its release
+ * starts (end) and how fast it then dies away (rel), when the damper falls on it after that (damp, or
+ * never: Infinity), and when it is gone (stop). This is what box() schedules. A damper that falls
+ * before the written length is up is the release itself (see Arranger.finish()). No release starts
+ * before 30 ms, so a tine struck again sooner than 37 ms after its last strike would be damped only
+ * after the new strike; no repeat in this arrangement comes sooner than 197 ms.
  */
 function tine(e: Ev, k: number) {
   const tau = (1.45 * Math.pow(2, -(e.midi - 72) / 18)) / (1 + 1.3 * k);
-  const rel = Math.min(e.rel ?? 0.2, tau);
-  const end = Math.max(e.damp ?? e.dur, 0.03);
-  return { tau, rel, end, stop: Math.max(0.05, Math.min(7 * tau, end + 7 * rel)) };
+  const damped = e.damp !== undefined && e.damp < e.dur;
+  const end = Math.max(damped ? e.damp! : e.dur, 0.03);
+  const rel = Math.min(damped ? DAMP_TAU : (e.rel ?? 0.2), tau);
+  const damp = !damped && e.damp !== undefined ? Math.max(e.damp, end) : Infinity;
+  return { tau, rel, end, damp, stop: Math.max(0.05, Math.min(7 * tau, end + 7 * rel, damp + 7 * DAMP_TAU)) };
 }
 
+type Tine = ReturnType<typeof tine>;
+
 /** Its level t seconds after the strike, as a fraction of the peak. */
-function tineLevel(s: ReturnType<typeof tine>, t: number): number {
+function tineLevel(s: Tine, t: number): number {
   if (t < 0 || t >= s.stop) return 0;
   if (t < 0.002) return t / 0.002;
   if (t < s.end) return Math.exp(-(t - 0.002) / s.tau);
-  return Math.exp(-(s.end - 0.002) / s.tau - (t - s.end) / s.rel);
+  const released = Math.exp(-(s.end - 0.002) / s.tau - (Math.min(t, s.damp) - s.end) / s.rel);
+  return t < s.damp ? released : released * Math.exp(-(t - s.damp) / DAMP_TAU);
+}
+
+/** Runs work that yields now and then (where a slice of idle time may end) straight through to its result. */
+function drain<T>(steps: Generator<void, T>): T {
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/**
+ * Samples from..to-1 of a stereo impulse response, each against e^(-j w i) and a weight: acc holds
+ * [cos, -sin] of the angle at `from` and the sums for the left and right ear ([re, im] each), and is
+ * carried on to `to`. The weight either grows like z^i (grow: |z| = zr, its angle -w) and the sums run
+ * on, or each sum leaks by r a sample (leak), so that it holds the last stretch with r^(age).
+ */
+function pass(acc: Float64Array, L: Float32Array, R: Float32Array, from: number, to: number, cw: number, sw: number, zr: number, leak: number) {
+  let [c, q, lr, li, rr, ri] = acc;
+  const zc = zr * cw;
+  const zs = zr * sw;
+  for (let i = from; i < to; i++) {
+    lr = leak * (lr + L[i] * c);
+    li = leak * (li + L[i] * q);
+    rr = leak * (rr + R[i] * c);
+    ri = leak * (ri + R[i] * q);
+    const c2 = c * zc + q * zs;
+    q = q * zc - c * zs;
+    c = c2;
+  }
+  acc.set([c, q, lr, li, rr, ri]);
 }
 
 /**
@@ -685,75 +748,135 @@ function tineLevel(s: ReturnType<typeof tine>, t: number): number {
  * after that note's strike, its own sound and the reverb's echo of it so far, as [re, im] for the left
  * and then the right ear, in the note's own phase. The lead bus's low-pass, the pan and the level are
  * left out, as notes at one pitch share them. Each echo sums the impulse response against the partial's
- * level; between the 2 ms strike and the release every note at the pitch dies away at the same rate, so
- * that stretch of all of them comes out of one pass over the impulse response, and only the strike and
- * the release are summed sample by sample.
+ * level, in three stretches that each come out of few passes over the impulse response, however many
+ * instants are asked: the 2 ms strike, summed sample by sample; the release, which dies away at one rate
+ * per note, so all of a note's releases come out of one leaky pass over the stretches they cover; and
+ * between the two the decay, at the same rate for every note at the pitch, so that stretch of all of
+ * them comes out of one pass over the impulse response. It is worked out in steps (see drain()) of a
+ * few thousand samples, so the live engine can spread it over slices of idle time.
  */
-function sounding(asks: [Ev, number][], k: number, ir: Float32Array[], sr: number): number[][] {
+function* sounding(asks: [Ev, number][], k: number, ir: Float32Array[], sr: number): Generator<void, number[][]> {
   const [L, R] = ir;
   const w = (2 * Math.PI * hz(asks[0][0].midi) * RATIOS[k]) / sr;
   const cw = Math.cos(w);
   const sw = Math.sin(w);
   const { tau } = tine(asks[0][0], k);
+  const tines = new Map<Ev, Tine>();
+  for (const [n] of asks) if (!tines.has(n)) tines.set(n, tine(n, k));
   // the first sample of the impulse response to meet the note less than u seconds after its strike
   const edge = (t: number, u: number) => Math.min(L.length, Math.max(0, Math.floor((t - u) * sr) + 1));
-  // samples lo..hi-1 of the impulse response against the level g, which becomes g * ratio + step a sample
-  const sweep = (sum: number[], lo: number, hi: number, g: number, ratio: number, step: number) => {
+  const acc = new Float64Array(6);
+  // samples since the last step
+  let work = 0;
+  // the 2 ms strike, a ramp the impulse response meets backwards
+  const sums: number[][] = [];
+  for (const [, t] of asks) {
+    const lo = edge(t, 0.002);
+    const hi = edge(t, 0);
+    const g = (t - lo / sr) / 0.002;
+    const step = -1 / (0.002 * sr);
+    const sum = [0, 0, 0, 0];
     let c = Math.cos(w * lo);
     let q = -Math.sin(w * lo);
     for (let i = lo; i < hi; i++) {
-      sum[0] += L[i] * g * c;
-      sum[1] += L[i] * g * q;
-      sum[2] += R[i] * g * c;
-      sum[3] += R[i] * g * q;
+      const gi = g + (i - lo) * step;
+      sum[0] += L[i] * gi * c;
+      sum[1] += L[i] * gi * q;
+      sum[2] += R[i] * gi * c;
+      sum[3] += R[i] * gi * q;
       const c2 = c * cw + q * sw;
       q = q * cw - c * sw;
       c = c2;
-      g = g * ratio + step;
     }
-  };
-  const sums = asks.map(([n, t]) => {
-    const s = tine(n, k);
-    const sum = [0, 0, 0, 0];
-    // the 2 ms strike, a ramp the impulse response meets backwards
-    const a = edge(t, 0.002);
-    sweep(sum, a, edge(t, 0), (t - a / sr) / 0.002, 1, -1 / (0.002 * sr));
-    // the release, which it meets backwards too: up from where the oscillator stops
-    const b = edge(t, s.stop);
-    const g = Math.exp(-(s.end - 0.002) / s.tau - (t - b / sr - s.end) / s.rel);
-    sweep(sum, b, edge(t, Math.min(s.end, s.stop)), g, Math.exp(1 / (sr * s.rel)), 0);
-    return sum;
-  });
+    sums.push(sum);
+    work += hi - lo;
+    if (work > 4096) {
+      work = 0;
+      yield;
+    }
+  }
+  // Stretches [lo, hi) of the impulse response, one per ask (j), against a level that is g at lo and
+  // grows by 1 / r a sample (a release, met backwards). With the leaky sum F(i) of h[i'] e^(-j w i')
+  // r^(i - i') over i' < i, a stretch is (F(hi) - r^(hi - lo) F(lo)) g / r^(hi - lo), and one pass over
+  // the stretches of a note, which overlap from instant to instant, gives F wherever they start and end.
+  function* fade(stretches: number[][], r: number) {
+    const change = new Map<number, number>();
+    for (const [lo, hi] of stretches)
+      if (hi > lo) {
+        change.set(lo, (change.get(lo) ?? 0) + 1);
+        change.set(hi, (change.get(hi) ?? 0) - 1);
+      }
+    const at = new Map<number, number[]>();
+    let open = 0;
+    let i = 0;
+    for (const m of [...change.keys()].sort((x, y) => x - y)) {
+      // nothing open since the last mark: start afresh here
+      if (open === 0) {
+        i = m;
+        acc.set([Math.cos(w * m), -Math.sin(w * m), 0, 0, 0, 0]);
+      }
+      while (i < m) {
+        const to = Math.min(m, i + 4096 - work);
+        pass(acc, L, R, i, to, cw, sw, 1, r);
+        work += to - i;
+        i = to;
+        if (work >= 4096) {
+          work = 0;
+          yield;
+        }
+      }
+      at.set(m, Array.from(acc.subarray(2)));
+      open += change.get(m)!;
+    }
+    for (const [lo, hi, j, g] of stretches) {
+      if (hi <= lo) continue;
+      const a = at.get(lo)!;
+      const b = at.get(hi)!;
+      const f = Math.pow(r, hi - lo);
+      for (let x = 0; x < 4; x++) sums[j][x] += (g / f) * (b[x] - f * a[x]);
+    }
+  }
+  // the release, which the impulse response meets backwards too: up from where the oscillator stops
+  // (through the damper first, when that falls on a tine already released)
+  for (const [n, s] of tines) {
+    const damper: number[][] = [];
+    const release: number[][] = [];
+    asks.forEach(([m, t], j) => {
+      if (m !== n) return;
+      if (s.damp < s.stop) {
+        const d = edge(t, s.stop);
+        damper.push([d, edge(t, s.damp), j, tineLevel(s, t - d / sr)]);
+      }
+      const b = edge(t, Math.min(s.damp, s.stop));
+      release.push([b, edge(t, Math.min(s.end, s.stop)), j, Math.exp(-(s.end - 0.002) / s.tau - (t - b / sr - s.end) / s.rel)]);
+    });
+    if (damper.length) yield* fade(damper, Math.exp(-1 / (sr * DAMP_TAU)));
+    yield* fade(release, Math.exp(-1 / (sr * s.rel)));
+  }
   // Between the strike and the release, sample i of the impulse response meets the level
   // exp(-(t - 0.002) / tau) exp(i / (sr tau)), so with z = exp(1 / (sr tau) - j w) that stretch of each
   // echo is exp(-(t - 0.002) / tau) times the difference of a running sum of h[i] z^i at its two ends.
   const spans = asks.map(([n, t]) => {
-    const s = tine(n, k);
+    const s = tines.get(n)!;
     return [edge(t, Math.min(s.end, s.stop)), edge(t, 0.002)];
   });
   const marks = [...new Set(spans.flat())].sort((a, b) => a - b);
   const run = new Map<number, number[]>();
   const grow = Math.exp(1 / (sr * tau));
-  const zc = grow * cw;
-  const zs = -grow * sw;
-  let c = 1;
-  let q = 0;
-  let lr = 0;
-  let li = 0;
-  let rr = 0;
-  let ri = 0;
+  acc.set([1, 0, 0, 0, 0, 0]);
   let i = 0;
   for (const m of marks) {
-    for (; i < m; i++) {
-      lr += L[i] * c;
-      li += L[i] * q;
-      rr += R[i] * c;
-      ri += R[i] * q;
-      const c2 = c * zc - q * zs;
-      q = c * zs + q * zc;
-      c = c2;
+    while (i < m) {
+      const to = Math.min(m, i + 4096 - work);
+      pass(acc, L, R, i, to, cw, sw, grow, 1);
+      work += to - i;
+      i = to;
+      if (work >= 4096) {
+        work = 0;
+        yield;
+      }
     }
-    run.set(m, [lr, li, rr, ri]);
+    run.set(m, Array.from(acc.subarray(2)));
   }
   return asks.map(([n, t], j) => {
     const [a, b] = spans[j];
@@ -764,7 +887,7 @@ function sounding(asks: [Ev, number][], k: number, ir: Float32Array[], sr: numbe
       const hi = run.get(b)!;
       for (let x = 0; x < 4; x++) sum[x] += scale * (hi[x] - lo[x]);
     }
-    const g = tineLevel(tine(n, k), t);
+    const g = tineLevel(tines.get(n)!, t);
     return [n.vel * (g + SEND.lead * sum[0]), n.vel * SEND.lead * sum[1], n.vel * (g + SEND.lead * sum[2]), n.vel * SEND.lead * sum[3]];
   });
 }
@@ -961,6 +1084,205 @@ class Session {
 }
 
 /**
+ * Works out the start phases of re-struck tines at one sample rate (see CarolEngine.strikePhases()), for
+ * the engine itself or in the worker it starts (see CarolEngine.startWorker() and serveTuner()).
+ */
+class Tuner {
+  /** the partials worked out so far of tines begun step by step (see CarolEngine.plan()) */
+  readonly begun = new Map<Ev, number[]>();
+  /** how long the impulse response rings, in seconds */
+  private readonly irSeconds: number;
+
+  constructor(
+    /** the impulse response's two channels, as sounding() reads them */
+    private readonly ir: Float32Array[],
+    private readonly sr: number,
+    /** start phases worked out so far */
+    readonly strikes = new Map<Ev, number[]>(),
+  ) {
+    this.irSeconds = ir[0].length / sr;
+  }
+
+  /** How many partials of a note sound at this sample rate (box() leaves out any above 0.45 of it). */
+  partialsOf(e: Ev): number {
+    let k = 0;
+    while (k < RATIOS.length && hz(e.midi) * RATIOS[k] <= this.sr * 0.45) k++;
+    return k;
+  }
+
+  /** The start phases of a re-struck tine, worked out now if need be (and first any missing of its run's). */
+  strikePhases(e: Ev): number[] {
+    const run: Ev[] = [];
+    for (let n: Ev | undefined = e; n?.prev && !this.strikes.has(n); n = n.prev) run.unshift(n);
+    for (const n of run) {
+      const done = this.begun.get(n) ?? [];
+      while (done.length < this.partialsOf(n)) done.push(drain(this.partialPhase(n, done.length)));
+      this.begun.delete(n);
+      this.strikes.set(n, done);
+    }
+    return this.strikes.get(e)!;
+  }
+
+  /**
+   * The phase partial k of a re-struck tine starts in (see CarolEngine.strikePhases()); the strikes before
+   * it in its run must have theirs already. At each instant of LISTEN, in each ear, the new note is set
+   * against the same note struck fresh: an attack instant more than ATTACK_TOL dB off counts the square of
+   * the excess (an attack that comes out several dB too loud in one ear is the most audible miss there
+   * is), and any instant more than FLOOR dB down counts FLOOR_WEIGHT per dB. If the tine still rings when
+   * the next note of its line starts (after), the phase also sets where the two beat, and that note, heard
+   * through the ear's band at its own pitch, counts the dB by which the lowest point of each of its
+   * STRETCHES sinks more than NEXT_SLACK under the same stretch with the damper alone (every start phase
+   * 0): the beat takes its troughs wherever the phase puts them, and only how deep they fall can be
+   * helped. The phase with the least sum wins, of 72 steps (a thousandth of the attack's squared levels
+   * breaks ties).
+   */
+  *partialPhase(e: Ev, k: number): Generator<void, number> {
+    const sr = this.sr;
+    // the new note, then the strikes before it in its run that the room still echoes
+    const notes = [e];
+    for (let n = e.prev; n && e.t - n.t < this.irSeconds; n = n.prev) notes.push(n);
+    // the next note of the line, when this partial of it sounds (box() leaves out any above 0.45 of the rate)
+    const x = e.after && hz(e.after.midi) * RATIOS[k] <= sr * 0.45 ? e.after : undefined;
+    // seconds after the new strike: its own LISTEN instants, then the next note's
+    const instants = LISTEN.map((ms) => ms / 1000);
+    if (x) for (const ms of LISTEN) instants.push(x.t - e.t + ms / 1000);
+    const asks: [Ev, number][] = [];
+    for (const t of instants) for (const n of notes) asks.push([n, e.t - n.t + t]);
+    const heard = yield* sounding(asks, k, this.ir, sr);
+    const fresh = x ? yield* sounding(LISTEN.map((ms): [Ev, number] => [x, ms / 1000]), k, this.ir, sr) : [];
+    yield;
+    return yield* this.choose(e, k, notes, heard, x, fresh);
+  }
+
+  /**
+   * partialPhase()'s judgement, once the model has heard the run at each instant (and the next note struck
+   * fresh). It goes in steps too: the first few times it runs, before the browser has optimized it, the
+   * whole of it took up to 5.4 ms of the main thread at 44.1 kHz (headless Chromium, 1x), and a slice
+   * that ran into it went on to 10 ms.
+   */
+  private *choose(e: Ev, k: number, notes: Ev[], heard: number[][], x: Ev | undefined, fresh: number[][]): Generator<void, number> {
+    const N = notes.length;
+    const G = LISTEN.length;
+    const w = 2 * Math.PI * hz(e.midi) * RATIOS[k];
+    const instants = heard.length / N;
+    // How far each earlier strike's partial runs ahead of the new one's: as it was struck, and with the
+    // damper alone (every start phase 0), which the next note is measured against.
+    const turns = notes.map((n) => {
+      const lag = w * (e.t - n.t);
+      const own = n !== e && n.prev ? this.strikes.get(n)![k] : 0;
+      return [Math.cos(lag + own), Math.sin(lag + own), Math.cos(lag), Math.sin(lag)];
+    });
+    // At each instant, in each ear ([re, im] for the left, then the right): the new note's part (a), which
+    // the phase turns, and the earlier strikes' (b, and b0 with the damper alone), in its own phase.
+    const a = new Float64Array(4 * instants);
+    const b = new Float64Array(4 * instants);
+    const b0 = new Float64Array(4 * instants);
+    for (let i = 0; i < instants; i++) {
+      for (let y = 0; y < 4; y++) a[4 * i + y] = heard[i * N][y];
+      for (let m = 1; m < N; m++) {
+        const h = heard[i * N + m];
+        const [c, q, c0, q0] = turns[m];
+        for (let y = 0; y < 4; y += 2) {
+          const j = 4 * i + y;
+          b[j] += h[y] * c - h[y + 1] * q;
+          b[j + 1] += h[y] * q + h[y + 1] * c;
+          b0[j] += h[y] * c0 - h[y + 1] * q0;
+          b0[j + 1] += h[y] * q0 + h[y + 1] * c0;
+        }
+      }
+    }
+    // A term is one ear at one instant, where the phase p gives the power |A e^(jp) + B|^2 against a fresh
+    // strike's |F|^2. That is P + Re(Q e^(jp)), with P = (|A|^2 + |B|^2) / |F|^2 and Q = 2 A B* / |F|^2,
+    // three numbers kept in a row. The new note against itself struck fresh (F = A), at each instant...
+    const term = (out: Float64Array, i: number, ar: number, ai: number, br: number, bi: number, fr: number, fi: number) => {
+      const f2 = fr * fr + fi * fi;
+      out[3 * i] = (ar * ar + ai * ai + br * br + bi * bi) / f2;
+      out[3 * i + 1] = (2 * (ar * br + ai * bi)) / f2;
+      out[3 * i + 2] = (2 * (ai * br - ar * bi)) / f2;
+    };
+    const own = new Float64Array(6 * G);
+    for (let i = 0; i < 2 * G; i++) term(own, i, a[2 * i], a[2 * i + 1], b[2 * i], b[2 * i + 1], a[2 * i], a[2 * i + 1]);
+    yield;
+    // ...and the note after it, which starts while this one rings and hears it through the ear's band at
+    // its own pitch, turning against it at the difference of the two frequencies: every ms from 2 to 235,
+    // the parts drawn straight between the LISTEN instants either side (they change slowly) and the turn
+    // exact. Each stretch's lowest point with the damper alone sets how low it may go (need, in dB).
+    const next = new Float64Array(x ? 6 * 234 : 0);
+    const need: number[] = [];
+    if (x) {
+      const wx = 2 * Math.PI * hz(x.midi) * RATIOS[k];
+      const band = Math.exp(-(((w - wx) * EAR) ** 2) / 2);
+      const alone = new Float64Array(2 * 234);
+      let g = 0;
+      for (let ms = 2; ms <= 235; ms++) {
+        if (ms % 80 === 0) yield;
+        while (g < G - 2 && LISTEN[g + 1] < ms) g++;
+        const u = (ms - LISTEN[g]) / (LISTEN[g + 1] - LISTEN[g]);
+        const turn = w * (x.t - e.t) + ((w - wx) * ms) / 1000;
+        const tc = band * Math.cos(turn);
+        const ts = band * Math.sin(turn);
+        for (let y = 0; y < 4; y += 2) {
+          const j = 4 * (G + g) + y;
+          const mix = (v: Float64Array, d: number) => v[j + d] * (1 - u) + v[j + 4 + d] * u;
+          const [ar, ai, br, bi, cr, ci] = [mix(a, 0), mix(a, 1), mix(b, 0), mix(b, 1), mix(b0, 0), mix(b0, 1)];
+          const fr = fresh[g][y] * (1 - u) + fresh[g + 1][y] * u;
+          const fi = fresh[g][y + 1] * (1 - u) + fresh[g + 1][y + 1] * u;
+          const i = 2 * (ms - 2) + y / 2;
+          const tr = ar * tc - ai * ts;
+          const ti = ar * ts + ai * tc;
+          term(next, i, tr, ti, fr + br * tc - bi * ts, fi + br * ts + bi * tc, fr, fi);
+          const zr = tr + fr + cr * tc - ci * ts;
+          const zi = ti + fi + cr * ts + ci * tc;
+          alone[i] = (zr * zr + zi * zi) / (fr * fr + fi * fi);
+        }
+      }
+      for (const [lo, hi] of STRETCHES)
+        for (let ear = 0; ear < 2; ear++) {
+          let low = Infinity;
+          for (let ms = lo; ms < hi; ms++) low = Math.min(low, alone[2 * (ms - 2) + ear]);
+          need.push(Math.min(0, 10 * Math.log10(low)) - NEXT_SLACK);
+        }
+    }
+    const attack = ATTACK.map((ms) => LISTEN.indexOf(ms));
+    const floor = Math.pow(10, FLOOR / 10);
+    const db = (r: number) => 10 * Math.log10(Math.max(r, 1e-12));
+    let best = 0;
+    let least = Infinity;
+    for (let step = 0; step < 72; step++) {
+      const phi = (step * Math.PI) / 36;
+      const c = Math.cos(phi);
+      const q = Math.sin(phi);
+      let cost = 0;
+      for (const g of attack)
+        for (let ear = 0; ear < 2; ear++) {
+          const i = 2 * g + ear;
+          const d = db(own[3 * i] + own[3 * i + 1] * c - own[3 * i + 2] * q);
+          cost += Math.max(0, Math.abs(d) - ATTACK_TOL) ** 2 + 1e-3 * d * d;
+        }
+      for (let i = 0; i < 2 * G; i++) {
+        const r = own[3 * i] + own[3 * i + 1] * c - own[3 * i + 2] * q;
+        if (r < floor) cost += FLOOR_WEIGHT * (FLOOR - db(r));
+      }
+      for (let s = 0; s < need.length; s++) {
+        const [lo, hi] = STRETCHES[s >> 1];
+        let low = Infinity;
+        for (let ms = lo; ms < hi; ms++) {
+          const i = 2 * (ms - 2) + (s & 1);
+          low = Math.min(low, next[3 * i] + next[3 * i + 1] * c - next[3 * i + 2] * q);
+        }
+        cost += Math.max(0, need[s] - db(low));
+      }
+      if (cost < least) {
+        least = cost;
+        best = phi;
+      }
+      if (step % 12 === 11) yield;
+    }
+    return best;
+  }
+}
+
+/**
  * Plays the medley on one AudioContext (or renders it on an
  * OfflineAudioContext). The store owns the context; the engine owns
  * everything inside it.
@@ -975,6 +1297,31 @@ export class CarolEngine {
   private readonly plucks = new Map<number, AudioBuffer>();
   /** start phases of re-struck tines, worked out once per context (the impulse response depends on its sample rate) */
   private readonly strikes = new Map<Ev, number[]>();
+  /** the impulse response's two channels, as sounding() reads them */
+  private readonly irData: Float32Array[];
+  /** works the start phases out (see strikePhases()), here or in the worker's copy of it (see startWorker()) */
+  private readonly tuner: Tuner;
+  /** an offline render works a start phase out when a note needs it; a live context never does (see plan()) */
+  private readonly offline: boolean;
+  /** the re-struck tines, in the order the worker numbers them */
+  private readonly restruck = this.arr.events.filter((e) => e.prev);
+  /**
+   * The start phases a live context still has to work out: the re-struck tines in the order they will be
+   * needed, and what works them out: a worker (see startWorker()), or else slices of this thread's idle
+   * time, with how to call off the one waiting for it (null: none waits).
+   */
+  private queue: Ev[] = [];
+  private worker: Worker | null = null;
+  private idle: (() => void) | null = null;
+  /** when the worker was started (performance.now()), and how long it took to send start phases back (ms) */
+  private workerFrom = 0;
+  private workerUp: number | null = null;
+  /** the re-struck tines the current play-through's first notes need, which its first tick waits for (see play()) */
+  private needed: Ev[] = [];
+  /** the partial plan() is working out, step by step (null: none under way) */
+  private work: { e: Ev; steps: Generator<void, number> } | null = null;
+  /** re-struck tines placed before their start phases were worked out, and so struck at phase 0 (for tests) */
+  private unphased = 0;
   private session: Session | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   /** context time of the top of the loop for the current play-through */
@@ -1016,7 +1363,14 @@ export class CarolEngine {
     this.output.gain.value = OUT_GAIN;
     this.input.connect(lim).connect(this.output).connect(ctx.destination);
     this.ir = impulse(ctx);
+    this.irData = [this.ir.getChannelData(0), this.ir.getChannelData(1)];
+    this.tuner = new Tuner(this.irData, ctx.sampleRate, this.strikes);
     this.noise = whiteNoise(ctx);
+    this.offline = "startRendering" in ctx;
+    if (!this.offline) {
+      this.planFrom(0);
+      if (!this.startWorker()) this.schedulePlan();
+    }
   }
 
   get playing(): boolean {
@@ -1044,8 +1398,12 @@ export class CarolEngine {
    * bar up front here was measured too (headless Chromium with software
    * WebGL, where the first tick came 1-3 s after play()): it still lost the
    * next bar's downbeat in 7 of 9 starts; moving the start lost nothing in 9.
-   * Whatever must be ready before the first notes (sounds being prepared) can
-   * hold the first tick back the same way: the start just moves.
+   * Whatever must be ready before the first notes holds the first tick back
+   * the same way, and the start just moves: here, the start phases of the
+   * re-struck tines that the first placement can reach (MAX_AHEAD from the
+   * bar line we come in on), which go to the head of the queue (see plan()
+   * and startWorker()). The engine has usually worked out all of them long
+   * before; from the top the first one is 4 s away.
    */
   play(fadeIn: number) {
     if (this.session) return;
@@ -1055,6 +1413,16 @@ export class CarolEngine {
     this.fresh = true;
     this.entries.push({ at: 0, pos: this.entry });
     if (this.entries.length > 20) this.entries.shift();
+    this.planFrom(this.entry);
+    const reach = this.entry + MAX_AHEAD;
+    this.needed = this.queue.filter((e) => (e.t >= this.entry && e.t < reach) || e.t < reach - this.arr.length);
+    if (this.worker) this.worker.postMessage({ order: this.order() } satisfies TunerAsk);
+    else {
+      // the slice waiting for an idle moment gives way to slices back to back, for as long as these wait
+      this.idle?.();
+      this.idle = null;
+      this.schedulePlan();
+    }
     const now = this.ctx.currentTime;
     this.startAt(now);
     this.ahead = HORIZON;
@@ -1103,6 +1471,12 @@ export class CarolEngine {
   dispose() {
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
+    this.worker?.terminate();
+    this.worker = null;
+    this.idle?.();
+    this.idle = null;
+    this.queue = [];
+    this.work = null;
     this.session?.dispose();
     this.session = null;
     this.input.disconnect();
@@ -1157,6 +1531,9 @@ export class CarolEngine {
       until: this.until,
       ahead: this.ahead,
       dropped: this.dropped,
+      unphased: this.unphased,
+      phasesLeft: this.queue.length,
+      worker: this.worker ? (this.workerUp === null ? "starting" : `up after ${Math.round(this.workerUp)} ms`) : "none",
       entries: this.entries.slice(),
     };
   }
@@ -1174,6 +1551,12 @@ export class CarolEngine {
     this.lastTick = now;
     this.ahead = gap > 0.06 && gap < 5 ? Math.min(MAX_AHEAD, Math.max(this.ahead, gap * 1.6)) : Math.max(HORIZON, this.ahead * 0.995);
     if (this.fresh) {
+      // the first notes wait for the start phases they need (see play()), worked out here meanwhile if
+      // there is no worker to do it, or it has not come up within WORKER_WAIT
+      if (this.waiting(now)) {
+        if (!this.worker || this.workerLate()) this.plan(PHASE_SLICE);
+        return;
+      }
       // the first placement: with less than half the lead-in left, the start moves (see play())
       this.fresh = false;
       if (this.until - now < LEAD_IN / 2) {
@@ -1262,100 +1645,183 @@ export class CarolEngine {
   }
 
   /**
-   * The phase each partial of a re-struck tine starts in (see Arranger.finish()). At each instant of
-   * STRIKE_CHECK, in each ear, the earlier strikes at its pitch as the room still echoes them (each in
-   * the phase it started in) are set against the new note's own sound; the phase that keeps the new note
-   * closest overall to the same note struck fresh wins, a level off by some factor counting the same
-   * whether it is too loud or too quiet. If the tine still rings when the next note of its line starts
-   * (after), the phase also sets where the two beat, so that note's onset is judged as well (NEXT_CHECK).
+   * Queues the start phases still to be worked out, the tines from loop position `from` on first (and
+   * round the loop back to it), each after the strikes before it in its run, whose phases it needs.
+   */
+  private planFrom(from: number) {
+    const all = this.restruck;
+    const queue: Ev[] = [];
+    const queued = new Set<Ev>();
+    const add = (e: Ev) => {
+      if (queued.has(e) || this.strikes.has(e)) return;
+      if (e.prev?.prev) add(e.prev);
+      queued.add(e);
+      queue.push(e);
+    };
+    const first = firstAt(all, from);
+    for (let i = 0; i < all.length; i++) add(all[(first + i) % all.length]);
+    this.queue = queue;
+  }
+
+  /**
+   * The current play-through's first notes are still waiting for start phases (see play()). A start that
+   * moves (the first tick came late) also waits for the worker to come up, for WORKER_WAIT at most: it
+   * places MAX_AHEAD at once, so the tines just past that come due within a second or two, and a worker
+   * not yet up would leave them at phase 0. (In headless Chromium, with this site's particles and snow
+   * taking about a second a frame, the worker took 2 to 3 s to send its first start phases back.) A
+   * start on time does not wait: the tines past MAX_AHEAD are then nearly 3 s away.
+   */
+  private waiting(now: number): boolean {
+    if (!this.fresh || this.session === null) return false;
+    if (this.needed.some((e) => !this.strikes.has(e))) return true;
+    return this.until - now < LEAD_IN / 2 && this.worker !== null && this.workerUp === null && !this.workerLate();
+  }
+
+  /** The worker has not sent anything back within WORKER_WAIT of being started. */
+  private workerLate(): boolean {
+    return this.workerUp === null && performance.now() - this.workerFrom > WORKER_WAIT * 1000;
+  }
+
+  /**
+   * Has plan() run whenever the main thread is idle, or every 50 ms at the least, until the queue is
+   * empty; while the first notes of a play-through wait (see play()), slice after slice instead, each a
+   * task of its own, so the page still gets its turn in between.
+   */
+  private schedulePlan() {
+    if (this.worker || this.idle || !this.queue.length) return;
+    const run = (deadline?: IdleDeadline) => {
+      this.idle = null;
+      this.plan(deadline && !deadline.didTimeout ? Math.min(PHASE_SLICE, deadline.timeRemaining()) : PHASE_SLICE);
+      this.schedulePlan();
+    };
+    if (this.waiting(this.ctx.currentTime) && typeof MessageChannel === "function") {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        run();
+      };
+      channel.port2.postMessage(null);
+      this.idle = () => channel.port1.close();
+    } else if (typeof requestIdleCallback === "function") {
+      const id = requestIdleCallback(run, { timeout: 50 });
+      this.idle = () => cancelIdleCallback(id);
+    } else {
+      const id = setTimeout(run, 0);
+      this.idle = () => clearTimeout(id);
+    }
+  }
+
+  /**
+   * Works out queued start phases for `budget` ms, one partial of one tine at a time, step by step (see
+   * Tuner.partialPhase()): a partial left unfinished when the time is up goes on in the next slice.
+   */
+  private plan(budget: number) {
+    const stop = performance.now() + budget;
+    for (;;) {
+      if (!this.work) {
+        const e = this.queue[0];
+        if (!e) return;
+        this.work = { e, steps: this.tuner.partialPhase(e, this.tuner.begun.get(e)?.length ?? 0) };
+      }
+      const { e, steps } = this.work;
+      let step = steps.next();
+      while (!step.done && performance.now() < stop) step = steps.next();
+      if (!step.done) return;
+      this.work = null;
+      const done = this.tuner.begun.get(e) ?? [];
+      done.push(step.value);
+      if (done.length < this.tuner.partialsOf(e)) this.tuner.begun.set(e, done);
+      else {
+        this.tuner.begun.delete(e);
+        this.strikes.set(e, done);
+        // the head of the queue, unless play() put other tines first while this one was under way
+        const at = this.queue.indexOf(e);
+        if (at >= 0) this.queue.splice(at, 1);
+      }
+      if (performance.now() >= stop) return;
+    }
+  }
+
+  /**
+   * The start phases of a re-struck tine, worked out now if need be (and first any missing of the strikes
+   * before it in its run). The model they are judged on (Tuner.partialPhase(), sounding()) hears the new
+   * note and the run of strikes before it at its pitch in its own line (prev, back as far as the impulse
+   * response reaches), each with its envelope, the phases it started in and the room's echo of it, and the
+   * next note of the line (after) struck fresh. It does not hear the same pitch in the other line, nor a
+   * strike of it in this line before another note came between (A-B-A), nor any other instrument; those
+   * ring on in whatever phase they started, as they did before any start phase was chosen.
+   * Measured on renders at 44.1 and 48 kHz (each ear, a 2 ms Gaussian window at the fundamental, against
+   * the note struck fresh): at 4, 10 and 30 ms the 109 re-struck tines come out within -2.2..+3.0 and
+   * -2.2..+3.8 dB, 12 and 14 of them more than 2 and 2.5 dB off (by up to 1.0 and 1.3 dB more). Over the
+   * first 235 ms (in three stretches, each by its lowest point), 1 and 5 of them sink more than 3 dB under
+   * the better of no damper and the damper alone (or a fresh strike, if that is lower), by up to 0.3 and
+   * 2.5 dB more, and 3 and 4 of the 42 notes right after one, by up to 2.7 and 6.9 dB more. The worst two,
+   * an A5 after a re-struck G5 at 48 kHz in a phrase heard twice, are a trade the cost settles for the
+   * attack: the phases that would spare the A5 leave the G5's attack 4.1 and 5.4 dB under a fresh strike
+   * in one ear. Of the 154 other notes struck within 6 s of their pitch (in the other line, or across an
+   * A-B-A), which the model does not hear, 2 and 1 sink that far, by up to 3.2 and 0.2 dB more. With
+   * phases chosen on the first 45 ms and the next note's first 8 ms alone, 22 and 19 re-struck tines and
+   * 7 and 6 notes after one sank that far, by up to 16 and 25 dB more, and 2 and 6 of the other notes, by
+   * up to 6.2 and 9.3 dB more.
    */
   private strikePhases(e: Ev): number[] {
-    const known = this.strikes.get(e);
-    if (known) return known;
-    const sr = this.ctx.sampleRate;
-    const ir = [this.ir.getChannelData(0), this.ir.getChannelData(1)];
-    // the new note, then the strikes before it at this pitch that the room still echoes
-    const notes = [e];
-    for (let n = e.prev; n && e.t - n.t < this.ir.duration; n = n.prev) notes.push(n);
-    const x = e.after;
-    // seconds after the new strike: its own attack, then the next note's
-    const instants = x ? [...STRIKE_CHECK, ...NEXT_CHECK.map((t) => x.t - e.t + t)] : STRIKE_CHECK;
-    const asks: [Ev, number][] = [];
-    for (const t of instants) for (const n of notes) asks.push([n, e.t - n.t + t]);
-    const phases: number[] = [];
-    for (let k = 0; k < RATIOS.length && hz(e.midi) * RATIOS[k] <= sr * 0.45; k++) {
-      const w = 2 * Math.PI * hz(e.midi) * RATIOS[k];
-      // how far each earlier strike's partial runs ahead of the new one's
-      const ahead = notes.map((n) => (n === e ? 0 : w * (e.t - n.t) + (n.prev ? this.strikePhases(n)[k] : 0)));
-      const heard = sounding(asks, k, ir, sr);
-      // At each instant, ear by ear: the new note's part (a), which the phase turns, and the earlier
-      // strikes' (b), in the new note's own phase.
-      const parts = instants.map((_, i) => {
-        const a = heard[i * notes.length];
-        const b = [0, 0, 0, 0];
-        for (let m = 1; m < notes.length; m++) {
-          const h = heard[i * notes.length + m];
-          const c = Math.cos(ahead[m]);
-          const q = Math.sin(ahead[m]);
-          for (let y = 0; y < 4; y += 2) {
-            b[y] += h[y] * c - h[y + 1] * q;
-            b[y + 1] += h[y] * q + h[y + 1] * c;
-          }
-        }
-        return [a, b];
-      });
-      // Each term is one ear at one instant, [a, b, f]: there the phase p gives the level |a e^(jp) + b|,
-      // where a fresh strike gives |f|. The new note against itself struck fresh...
-      const own: number[][][] = [];
-      for (let i = 0; i < STRIKE_CHECK.length; i++) {
-        const [a, b] = parts[i];
-        for (let y = 0; y < 4; y += 2) own.push([a.slice(y, y + 2), b.slice(y, y + 2), a.slice(y, y + 2)]);
-      }
-      // ...and the note after it, which starts while this one rings and hears it through the ear's band
-      // at its own pitch, turning against it at the difference of the two frequencies.
-      const next: number[][][] = [];
-      const wx = x ? 2 * Math.PI * hz(x.midi) * RATIOS[k] : 0;
-      if (x && wx <= 2 * Math.PI * sr * 0.45) {
-        const fresh = sounding(NEXT_CHECK.map((t): [Ev, number] => [x, t]), k, ir, sr);
-        const band = Math.exp(-(((w - wx) * EAR) ** 2) / 2);
-        NEXT_CHECK.forEach((t, i) => {
-          const [a, b] = parts[STRIKE_CHECK.length + i];
-          const turn = w * (x.t - e.t) + (w - wx) * t;
-          const c = band * Math.cos(turn);
-          const q = band * Math.sin(turn);
-          const f = fresh[i];
-          for (let y = 0; y < 4; y += 2) {
-            const at = [a[y] * c - a[y + 1] * q, a[y] * q + a[y + 1] * c];
-            const bt = [f[y] + b[y] * c - b[y + 1] * q, f[y + 1] + b[y] * q + b[y + 1] * c];
-            next.push([at, bt, f.slice(y, y + 2)]);
-          }
-        });
-      }
-      // a term's level at the phase whose cosine and sine are c and q: the log of its power over a fresh strike's
-      const level = ([a, b, f]: number[][], c: number, q: number) => {
-        const re = a[0] * c - a[1] * q + b[0];
-        const im = a[0] * q + a[1] * c + b[1];
-        return Math.log((re * re + im * im) / (f[0] * f[0] + f[1] * f[1]));
-      };
-      // the phase with the least sum of squared levels, the next note's counted only past NEXT_SLACK down
-      let best = 0;
-      let least = Infinity;
-      for (let step = 0; step < 72; step++) {
-        const phi = (step * Math.PI) / 36;
-        const c = Math.cos(phi);
-        const q = Math.sin(phi);
-        let cost = 0;
-        for (const term of own) cost += level(term, c, q) ** 2;
-        for (const term of next) cost += Math.min(0, level(term, c, q) + NEXT_SLACK) ** 2;
-        if (cost < least) {
-          least = cost;
-          best = phi;
-        }
-      }
-      phases.push(best);
+    return this.tuner.strikePhases(e);
+  }
+
+  /**
+   * Has a worker work the queued start phases out, off the main thread, and post each tine's back as soon
+   * as it has them (see serveTuner(): the worker runs this module too). A page that draws every frame can
+   * leave the main thread no idle time at all: in headless Chromium, where this site's particles and snow
+   * took about a second a frame, the slices of plan() got 4 ms every 2 s, and the re-struck tines of the
+   * first minutes went out at phase 0. Without workers, or if this one fails, plan() does the work after
+   * all.
+   */
+  private startWorker(): boolean {
+    if (typeof Worker !== "function") return false;
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL("./synth.ts", import.meta.url), { type: "module" });
+    } catch {
+      return false;
     }
+    worker.onmessage = ({ data }: MessageEvent<TunerReply>) => this.tuned(data);
+    worker.onerror = () => {
+      worker.terminate();
+      if (this.worker !== worker) return;
+      this.worker = null;
+      this.schedulePlan();
+    };
+    const ir = this.irData.map((c) => c.slice());
+    worker.postMessage({ sampleRate: this.ctx.sampleRate, ir, order: this.order() } satisfies TunerAsk, ir.map((c) => c.buffer));
+    this.worker = worker;
+    this.workerFrom = performance.now();
+    return true;
+  }
+
+  /** The queue, by the worker's numbers for the re-struck tines. */
+  private order(): number[] {
+    return this.queue.map((e) => this.restruck.indexOf(e));
+  }
+
+  /** A re-struck tine's start phases, from the worker. */
+  private tuned({ i, phases }: TunerReply) {
+    this.workerUp ??= performance.now() - this.workerFrom;
+    const e = this.restruck[i];
     this.strikes.set(e, phases);
-    return phases;
+    const at = this.queue.indexOf(e);
+    if (at >= 0) this.queue.splice(at, 1);
+  }
+
+  /**
+   * The start phases box() strikes a re-struck tine in. Offline they are worked out on the spot; live,
+   * only what plan() has worked out ahead is used, and a tine it has not reached yet is struck at phase
+   * 0 (the damper alone) rather than late.
+   */
+  private phasesFor(e: Ev): number[] | undefined {
+    const known = this.strikes.get(e);
+    if (known || this.offline) return known ?? this.strikePhases(e);
+    this.unphased++;
+    return undefined;
   }
 
   /** A music box tine: a 2 ms strike, then each partial dies away, the upper ones (and higher notes) sooner. */
@@ -1363,8 +1829,7 @@ export class CarolEngine {
     const ctx = this.ctx;
     const f = hz(e.midi);
     const level = LEVEL.box * e.vel;
-    const end = at + Math.max(e.damp ?? e.dur, 0.03);
-    const phases = e.prev ? this.strikePhases(e) : null;
+    const phases = e.prev ? this.phasesFor(e) : undefined;
     // a tiny stereo spread by pitch, like the comb of a music box
     const out = panner(ctx, clamp((e.midi - 81) / 36, -0.22, 0.22));
     out.connect(s.bus.lead);
@@ -1372,7 +1837,7 @@ export class CarolEngine {
     for (let k = 0; k < RATIOS.length; k++) {
       const fk = f * RATIOS[k];
       if (fk > ctx.sampleRate * 0.45) break;
-      const { tau, rel } = tine(e, k);
+      const { tau, rel, end, damp } = tine(e, k);
       const g = ctx.createGain();
       const p = g.gain;
       // a re-struck partial runs up to its phase in silence (a GainNode passes everything until told otherwise)
@@ -1381,12 +1846,13 @@ export class CarolEngine {
       p.setValueAtTime(0, at);
       p.linearRampToValueAtTime(level * PARTIALS[k], at + 0.002);
       p.setTargetAtTime(0, at + 0.002, tau);
-      p.setTargetAtTime(0, end, rel);
+      p.setTargetAtTime(0, at + end, rel);
+      if (damp < Infinity) p.setTargetAtTime(0, at + damp, DAMP_TAU);
       const osc = ctx.createOscillator();
       osc.frequency.value = fk;
       osc.connect(g).connect(out);
       osc.start(start);
-      osc.stop(Math.max(at + 0.05, Math.min(at + 7 * tau, end + 7 * rel)));
+      osc.stop(Math.max(at + 0.05, Math.min(at + 7 * tau, at + end + 7 * rel, at + damp + 7 * DAMP_TAU)));
       live++;
       osc.onended = () => {
         osc.disconnect();
@@ -1596,3 +2062,67 @@ export async function renderOffline(
   const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
   return { sampleRate, channels, events };
 }
+
+// ─── The start-phase worker ───────────────────────────────────────────────
+
+/** What CarolEngine sends its worker: the first message sets it up, any later one reorders what is left. */
+interface TunerAsk {
+  sampleRate?: number;
+  ir?: Float32Array[];
+  /** the re-struck tines to work out, by their index among them all, first needed first */
+  order: number[];
+}
+
+/** What the worker sends back for each re-struck tine it has worked out. */
+interface TunerReply {
+  i: number;
+  phases: number[];
+}
+
+/** The little of a dedicated worker's global scope that serveTuner() uses. */
+interface TunerScope {
+  onmessage: ((m: MessageEvent<TunerAsk>) => void) | null;
+  postMessage(reply: TunerReply): void;
+}
+
+/**
+ * Answers CarolEngine.startWorker() in the worker it starts on this module: works out the start phases it
+ * asks for, one tine a task, so that a new order (a play-through coming in at another bar) is read in
+ * between, and posts each tine's back as soon as it has them.
+ */
+function serveTuner(scope: TunerScope) {
+  const restruck = arrangement().events.filter((e) => e.prev);
+  const sent = new Set<Ev>();
+  let tuner: Tuner | null = null;
+  let order: number[] = [];
+  let due = false;
+  const next = new MessageChannel();
+  const kick = () => {
+    if (due || !order.length) return;
+    due = true;
+    next.port2.postMessage(null);
+  };
+  next.port1.onmessage = () => {
+    due = false;
+    const i = order.shift();
+    if (i !== undefined && tuner) {
+      const e = restruck[i];
+      tuner.strikePhases(e);
+      // a run's earlier strikes come first in any order, but one worked out on the way goes back too
+      for (let n: Ev | undefined = e; n?.prev && !sent.has(n); n = n.prev) {
+        sent.add(n);
+        scope.postMessage({ i: restruck.indexOf(n), phases: tuner.strikes.get(n)! });
+      }
+    }
+    kick();
+  };
+  scope.onmessage = ({ data }) => {
+    if (data.ir && data.sampleRate) tuner = new Tuner(data.ir, data.sampleRate);
+    order = data.order.slice();
+    kick();
+  };
+}
+
+// the worker CarolEngine starts runs this module too, and serves it there
+const workerScope = (globalThis as { WorkerGlobalScope?: abstract new () => unknown }).WorkerGlobalScope;
+if (workerScope && globalThis instanceof workerScope) serveTuner(globalThis as unknown as TunerScope);
