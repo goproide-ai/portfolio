@@ -7,18 +7,19 @@
  *
  * The light lights what it falls on, like a lamp: it multiplies the page
  * (colour dodge with a faint warm colour: backdrop / (1 - colour)) rather
- * than adding to it, so cream paper and the photographs brighten and warm up
+ * than adding to it, so cream paper and the photographs brighten a little
  * while text keeps its contrast: no haze, no disc of fog. It only shows on
  * the light sections. On the dark ones it goes out: there is little for it
  * to light, and multiplying near-black only draws faint banding rings.
- * Which kind of section lies under the pointer is read from its text colour.
+ * Which kind of section lies under the pointer is read from the text colour
+ * the section sets (not from the element under the pointer: buttons, badges
+ * and emphasis inside a section bring their own).
  *
- * Two soft discs trail the pointer at different speeds and breathe slowly.
- * The light settles when the pointer rests and goes out when it leaves the
- * page (or passes over an embedded video player, which hides the pointer from
- * this page). Touch screens have no cursor to light and get nothing; with
- * reduced motion the light sits on the pointer, without trailing or
- * breathing.
+ * The light trails the pointer a little and dims as the pointer rests, and
+ * over the nav, whose edge would cut it in half. It goes out when the pointer
+ * leaves the page or passes over an embedded video player, which hides the
+ * pointer from this page. Touch screens have no cursor to light and get
+ * nothing; with reduced motion the light sits on the pointer.
  */
 
 import { useEffect, useRef, type RefObject } from "react";
@@ -29,8 +30,8 @@ import { useEffect, useRef, type RefObject } from "react";
  * falloff. Colour dodge with a constant colour c gives backdrop / (1 - c), and
  * its alpha a blends that back to backdrop * (1 + a (gain - 1)).
  */
-function lamp(gain: number, sigma = 0.45) {
-  const c = [1, 0.9, 0.78].map((w) => (255 * (1 - 1 / (1 + (gain - 1) * w))).toFixed(2)).join(", ");
+function lamp(gain: number, sigma: number) {
+  const c = [1, 0.96, 0.9].map((w) => (255 * (1 - 1 / (1 + (gain - 1) * w))).toFixed(2)).join(", ");
   const stops: string[] = [];
   for (let i = 0; i <= 10; i++) {
     const r = i / 10;
@@ -40,64 +41,53 @@ function lamp(gain: number, sigma = 0.45) {
   return `radial-gradient(circle closest-side, ${stops.join(", ")})`;
 }
 
-interface Disc {
-  /** share of the light's radius */
-  size: number;
-  background: string;
-  /** how fast it catches up with the pointer (1/s) */
-  follow: number;
-  /** slow breathing: scale amplitude and period (ms) */
-  breathe: [number, number];
-}
+/** a lift of about 6 % at most, barely warmer than white: any more reads as a yellow stain on the cream */
+const LIGHT = lamp(1.062, 0.42);
+/** how fast the light catches up with the pointer (1/s) */
+const FOLLOW = 10;
 
-const DISCS: Disc[] = [
-  { size: 1, background: lamp(1.05), follow: 6, breathe: [0.05, 7400] },
-  { size: 0.5, background: lamp(1.04), follow: 12, breathe: [0.03, 5200] },
-];
-
-/** the light while the pointer moves, and once it rests */
+/** the light while the pointer moves, over the nav, once it rests, and after a long rest */
 const LIVE = 1;
+const NAV = 0.35;
 const REST = 0.6;
+const DEEP = 0.3;
 const REST_AFTER = 1800;
+const DEEP_AFTER = 6000;
+/** how long the light takes to go out (and keeps lighting where it was) */
+const OUT_MS = 700;
 
 export default function SleevGlow({ frameRef }: { frameRef: RefObject<HTMLIFrameElement | null> }) {
-  const refs = useRef<(HTMLDivElement | null)[]>([]);
+  const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    // no cursor, no light (phones, tablets, pens without hover)
-    if (!matchMedia("(hover: hover) and (pointer: fine)").matches) return;
-    const outer = refs.current.slice(0, DISCS.length);
-    if (outer.some((el) => !el)) return;
-    const els = outer as HTMLDivElement[];
-    const inner = els.map((el) => el.firstElementChild as HTMLDivElement);
+    // no cursor, no light (phones and tablets without a mouse or trackpad)
+    if (!matchMedia("(any-hover: hover)").matches) return;
+    const el = ref.current;
+    const inner = el?.firstElementChild as HTMLDivElement | null;
+    if (!el || !inner) return;
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
     let reduced = motion.matches;
 
     // ---- following
-    const radii = DISCS.map(() => 0);
-    const pos = DISCS.map(() => [-9999, -9999]);
+    let radius = 0;
+    let x = -9999;
+    let y = -9999;
     let tx = -9999;
     let ty = -9999;
     let raf = 0;
     let last = 0;
-    const place = (i: number, x: number, y: number) => {
-      pos[i][0] = x;
-      pos[i][1] = y;
-      els[i].style.transform = `translate3d(${x - radii[i]}px, ${y - radii[i]}px, 0)`;
+    const place = (px: number, py: number) => {
+      x = px;
+      y = py;
+      el.style.transform = `translate3d(${px - radius}px, ${py - radius}px, 0)`;
     };
     const frame = (now: number) => {
       raf = 0;
       const dt = last ? Math.min(0.05, (now - last) / 1000) : 1 / 60;
       last = now;
-      let moving = false;
-      DISCS.forEach((d, i) => {
-        const k = reduced ? 1 : 1 - Math.exp(-dt * d.follow);
-        const x = pos[i][0] + (tx - pos[i][0]) * k;
-        const y = pos[i][1] + (ty - pos[i][1]) * k;
-        if (Math.abs(tx - x) + Math.abs(ty - y) > 0.25) moving = true;
-        place(i, x, y);
-      });
-      if (moving) raf = requestAnimationFrame(frame);
+      const k = reduced ? 1 : 1 - Math.exp(-dt * FOLLOW);
+      place(x + (tx - x) * k, y + (ty - y) * k);
+      if (Math.abs(tx - x) + Math.abs(ty - y) > 0.25) raf = requestAnimationFrame(frame);
       else last = 0;
     };
     const kick = () => {
@@ -106,46 +96,24 @@ export default function SleevGlow({ frameRef }: { frameRef: RefObject<HTMLIFrame
 
     // ---- size: the light spans most of the shorter side of the window
     const resize = () => {
-      const r = Math.min(440, Math.max(280, 0.42 * Math.min(innerWidth, innerHeight)));
-      DISCS.forEach((d, i) => {
-        radii[i] = Math.round(r * d.size);
-        els[i].style.width = els[i].style.height = `${2 * radii[i]}px`;
-        place(i, pos[i][0], pos[i][1]);
-      });
-    };
-
-    // ---- breathing (compositor animations on the inner discs)
-    let breaths: Animation[] = [];
-    const breathe = (on: boolean) => {
-      breaths.forEach((a) => a.cancel());
-      breaths = [];
-      if (!on || reduced || typeof inner[0]?.animate !== "function") return;
-      DISCS.forEach((d, i) => {
-        const [amp, period] = d.breathe;
-        breaths.push(
-          inner[i].animate([{ transform: "scale(1)" }, { transform: `scale(${1 + amp})` }], {
-            duration: period / 2,
-            direction: "alternate",
-            iterations: Infinity,
-            easing: "ease-in-out",
-          })
-        );
-      });
+      radius = Math.round(Math.min(440, Math.max(280, 0.42 * Math.min(innerWidth, innerHeight))));
+      el.style.width = el.style.height = `${2 * radius}px`;
+      place(x, y);
     };
 
     let present = false;
+    let outAt = -Infinity;
 
     // ---- surface: the light sections set dark text, the dark ones light text
     let lit = -1;
-    const setLit = (on: number) => {
+    const setLit = (on: 0 | 1) => {
       if (on === lit) return;
       lit = on;
-      // (while the light is out it simply takes the new state)
-      const ms = present ? 600 : 0;
-      for (const el of inner) {
-        el.style.transition = `opacity ${ms}ms ease`;
-        el.style.opacity = String(on);
-      }
+      // out quickly, before it can draw rings on the dark; back in gently
+      // (while the light is away it simply takes the new state)
+      const ms = present ? (on ? 600 : 300) : 0;
+      inner.style.transition = `opacity ${ms}ms ease`;
+      inner.style.opacity = String(on);
     };
     let surfaceTimer = 0;
     const readSurface = () => {
@@ -156,8 +124,10 @@ export default function SleevGlow({ frameRef }: { frameRef: RefObject<HTMLIFrame
       if (!iframe || !win) return;
       try {
         const r = iframe.getBoundingClientRect();
-        const el = win.document.elementFromPoint(tx - r.left, ty - r.top);
-        const rgb = el && win.getComputedStyle(el).color.match(/[\d.]+/g);
+        const section = win.document.elementFromPoint(tx - r.left, ty - r.top)?.closest("section, footer");
+        // (outside the sections, e.g. over the music button, keep the state)
+        const color = section ? win.getComputedStyle(section).color : "";
+        const rgb = color.startsWith("rgb") ? color.match(/[\d.]+/g) : null;
         if (!rgb || rgb.length < 3) return;
         const [cr, cg, cb] = rgb.map(Number);
         setLit(0.2126 * cr + 0.7152 * cg + 0.0722 * cb > 140 ? 0 : 1);
@@ -165,52 +135,51 @@ export default function SleevGlow({ frameRef }: { frameRef: RefObject<HTMLIFrame
         // the frame is between documents: keep the state
       }
     };
-    // at most every 120 ms, always ending on where the pointer is
+    // at most every 80 ms, always ending on where the pointer is
     const wantSurface = () => {
-      if (!surfaceTimer) surfaceTimer = window.setTimeout(readSurface, 120);
+      if (!surfaceTimer) surfaceTimer = window.setTimeout(readSurface, 80);
     };
 
-    // ---- level: in when the pointer comes, down when it rests, out when it leaves
-    let resting = false;
-    let restTimer = 0;
-    let outTimer = 0;
+    // ---- level: in when the pointer comes, down as it rests, out when it leaves
+    let shown = 0;
     const level = (v: number, ms: number) => {
-      for (const el of els) {
-        el.style.transition = `opacity ${ms}ms ease`;
-        el.style.opacity = String(v);
-      }
+      if (v === shown) return;
+      shown = v;
+      el.style.transition = `opacity ${ms}ms ease`;
+      el.style.opacity = String(v);
     };
-    const at = (x: number, y: number) => {
+    let restTimer = 0;
+    let deepTimer = 0;
+    let outTimer = 0;
+    const at = (px: number, py: number, overNav: boolean) => {
       window.clearTimeout(outTimer);
-      tx = x;
-      ty = y;
+      tx = px;
+      ty = py;
+      const top = overNav ? NAV : LIVE;
       if (!present) {
-        // light up where the pointer is, as fits what lies there, rather
-        // than sliding in from where it left
-        DISCS.forEach((_, i) => place(i, x, y));
+        // light up where the pointer is, as fits what lies there, rather than
+        // sliding in from where it went out (unless it is still going out)
+        if (performance.now() - outAt > OUT_MS) place(px, py);
         readSurface();
         present = true;
-        level(LIVE, 450);
-        breathe(true);
+        level(top, 450);
       } else {
-        if (resting) level(LIVE, 300);
+        level(top, 300);
         wantSurface();
       }
-      resting = false;
       window.clearTimeout(restTimer);
-      restTimer = window.setTimeout(() => {
-        resting = true;
-        level(REST, 1400);
-      }, REST_AFTER);
+      window.clearTimeout(deepTimer);
+      restTimer = window.setTimeout(() => level(Math.min(top, REST), 1400), REST_AFTER);
+      deepTimer = window.setTimeout(() => level(Math.min(top, DEEP), 2400), DEEP_AFTER);
       kick();
     };
     const out = () => {
       window.clearTimeout(outTimer);
-      present = false;
-      resting = false;
       window.clearTimeout(restTimer);
-      level(0, 700);
-      breathe(false);
+      window.clearTimeout(deepTimer);
+      if (present) outAt = performance.now();
+      present = false;
+      level(0, OUT_MS);
     };
     // Crossing between the nav (this document) and the frame leaves one
     // document just before the other reports a move: wait a moment first.
@@ -225,7 +194,7 @@ export default function SleevGlow({ frameRef }: { frameRef: RefObject<HTMLIFrame
     // ---- pointer, in this document (the nav) and in the frame
     const isMouse = (e: PointerEvent) => e.pointerType === "mouse" || e.pointerType === "pen";
     const move = (e: PointerEvent) => {
-      if (isMouse(e)) at(e.clientX, e.clientY);
+      if (isMouse(e)) at(e.clientX, e.clientY, !!(e.target as Element | null)?.closest?.("nav"));
     };
     window.addEventListener("pointermove", move, { passive: true });
     document.documentElement.addEventListener("pointerleave", soonOut, { passive: true });
@@ -244,14 +213,20 @@ export default function SleevGlow({ frameRef }: { frameRef: RefObject<HTMLIFrame
       } catch {
         return false;
       }
-      const fmove = (e: PointerEvent) => {
-        if (!isMouse(e)) return;
+      const inFrame = (e: PointerEvent) => {
         const r = iframe.getBoundingClientRect();
-        at(e.clientX + r.left, e.clientY + r.top);
+        at(e.clientX + r.left, e.clientY + r.top, false);
       };
-      // an embedded player is another document: the pointer vanishes into it
+      const fmove = (e: PointerEvent) => {
+        if (isMouse(e)) inFrame(e);
+      };
+      // An embedded player is another document: the pointer vanishes into it.
+      // Back over the page (also when a player scrolls away from under a still
+      // pointer, which reports no move) the light comes back.
       const fover = (e: PointerEvent) => {
-        if (isMouse(e) && (e.target as Element | null)?.tagName === "IFRAME") soonOut();
+        if (!isMouse(e)) return;
+        if ((e.target as Element | null)?.tagName === "IFRAME") soonOut();
+        else if (!present) inFrame(e);
       };
       // scrolling under a resting pointer brings other sections beneath it
       const fscroll = () => {
@@ -286,7 +261,6 @@ export default function SleevGlow({ frameRef }: { frameRef: RefObject<HTMLIFrame
 
     const onMotion = () => {
       reduced = motion.matches;
-      breathe(present);
     };
     motion.addEventListener("change", onMotion);
     setLit(1);
@@ -296,10 +270,10 @@ export default function SleevGlow({ frameRef }: { frameRef: RefObject<HTMLIFrame
     return () => {
       window.clearInterval(poll);
       window.clearTimeout(restTimer);
+      window.clearTimeout(deepTimer);
       window.clearTimeout(outTimer);
       window.clearTimeout(surfaceTimer);
       cancelAnimationFrame(raf);
-      breathe(false);
       detachFrame?.();
       iframe?.removeEventListener("load", onLoad);
       window.removeEventListener("pointermove", move);
@@ -307,24 +281,20 @@ export default function SleevGlow({ frameRef }: { frameRef: RefObject<HTMLIFrame
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", resize);
       motion.removeEventListener("change", onMotion);
+      el.style.transition = inner.style.transition = "";
+      el.style.opacity = "0";
+      inner.style.opacity = "";
     };
   }, [frameRef]);
 
   return (
-    <>
-      {DISCS.map((d, i) => (
-        <div
-          key={i}
-          ref={(el) => {
-            refs.current[i] = el;
-          }}
-          aria-hidden="true"
-          className="sleev-glow pointer-events-none fixed left-0 top-0"
-          style={{ zIndex: 40, opacity: 0, mixBlendMode: "color-dodge", willChange: "transform, opacity" }}
-        >
-          <div className="absolute inset-0" style={{ background: d.background }} />
-        </div>
-      ))}
-    </>
+    <div
+      ref={ref}
+      aria-hidden="true"
+      className="sleev-glow pointer-events-none fixed left-0 top-0"
+      style={{ zIndex: 40, opacity: 0, mixBlendMode: "color-dodge", willChange: "transform, opacity" }}
+    >
+      <div className="absolute inset-0" style={{ background: LIGHT }} />
+    </div>
   );
 }
