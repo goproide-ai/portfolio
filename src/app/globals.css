@@ -201,7 +201,32 @@ html.theme-white ::-webkit-scrollbar-track { background: #f5f5f5; }
 html.theme-white ::-webkit-scrollbar-thumb { background: #ccc; }
 
 /* Canvas interactions more visible in white theme */
-html.theme-white canvas:not(.particle-hero):not(.particle-canvas) { opacity: 0.6; filter: invert(1) hue-rotate(180deg); }
+html.theme-white canvas:not(.particle-hero):not(.particle-canvas):not(.snow-canvas) { opacity: 0.6; filter: invert(1) hue-rotate(180deg); }
+
+/* ── Christmas theme: a deep winter night. It is a dark theme (the html
+   element also carries theme-black); only the dark surfaces turn navy. ── */
+html.theme-christmas body {
+  background-color: #070d1a !important;
+  background-image:
+    radial-gradient(120% 70% at 50% -12%, rgba(64, 98, 170, 0.2), transparent 62%),
+    radial-gradient(100% 55% at 50% 112%, rgba(40, 72, 128, 0.24), transparent 66%);
+  background-attachment: fixed;
+}
+html.theme-christmas nav { background-color: rgba(7, 13, 26, 0.82) !important; border-color: #16233b !important; }
+html.theme-christmas [class~="bg-[#0a0a0a]"] { background-color: #070d1a !important; }
+html.theme-christmas [class~="bg-[#0a0a0a]/80"] { background-color: rgb(7 13 26 / 0.8) !important; }
+html.theme-christmas [class~="bg-[#0a0a0a]/90"] { background-color: rgb(7 13 26 / 0.9) !important; }
+html.theme-christmas [class~="bg-[#0a0a0a]/95"] { background-color: rgb(7 13 26 / 0.95) !important; }
+html.theme-christmas [class~="bg-[#111]"] { background-color: #0c1628 !important; }
+html.theme-christmas [class~="bg-[#0d0d0d]"] { background-color: #0a1324 !important; }
+html.theme-christmas [class~="bg-[#1a1a1a]"] { background-color: #15233a !important; }
+html.theme-christmas [class~="border-[#1a1a1a]"] { border-color: #16233b !important; }
+html.theme-christmas [class~="border-[#2a2a2a]"] { border-color: #22324f !important; }
+/* Works images keep their black or dark mats */
+html.theme-christmas .works-grid [class*="bg-[#000]"] { background-color: #000 !important; }
+html.theme-christmas .works-grid [class*="bg-[#111]"] { background-color: #111 !important; }
+html.theme-christmas ::-webkit-scrollbar-track { background: #070d1a; }
+html.theme-christmas ::-webkit-scrollbar-thumb { background: #22324f; }
 
 /* Text the particles are currently drawing (e.g. the contact email) fades
    out underneath so the two never fight; it stays in place for copy/click. */

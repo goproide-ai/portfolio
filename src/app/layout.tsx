@@ -4,6 +4,7 @@ import "./globals.css";
 import Navigation from "@/components/Navigation";
 import { ThemeProvider } from "@/context/ThemeContext";
 import { ParticleProvider } from "@/components/particles/ParticleProvider";
+import SnowOverlay from "@/components/snow/SnowOverlay";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -36,6 +37,7 @@ export default function RootLayout({
           <ParticleProvider>
             <Navigation />
             <main className="flex-1" style={{ paddingTop: "4rem" }}>{children}</main>
+            <SnowOverlay />
           </ParticleProvider>
         </ThemeProvider>
       </body>

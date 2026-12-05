@@ -37,6 +37,8 @@ export interface SimUniforms {
   mouseK: number;
   /** 0 evenly spread .. 1 nebula banks and lanes */
   clump: number;
+  /** orbit rings (mouse mode 2): share that joins, clearing push, ring glow, - */
+  orbit: [number, number, number, number];
   teleport: boolean;
 }
 
@@ -60,6 +62,15 @@ export interface DrawUniforms {
   warmCol: [number, number, number];
   /** 0 crisp dots .. 1 soft, bokeh-like motes */
   soft: number;
+  /** seconds, for twinkling */
+  time: number;
+  /** 0 plain particles .. 1 twinkling glints and soft light orbs */
+  sparkle: number;
+  /** share of the loose particles that is drawn, and their size */
+  freePop: number;
+  freeSize: number;
+  /** click waves (4 x vec4: x, y, age, strength) */
+  clicks: Float32Array;
 }
 
 type Locs = Map<string, WebGLUniformLocation | null>;
@@ -344,6 +355,7 @@ export class GLParticles {
     gl.uniform2f(L("uDrift"), u.drift[0], u.drift[1]);
     gl.uniform1f(L("uMouseK"), u.mouseK);
     gl.uniform1f(L("uClump"), u.clump);
+    gl.uniform4f(L("uOrbit"), u.orbit[0], u.orbit[1], u.orbit[2], u.orbit[3]);
     gl.uniform1f(L("uTeleport"), u.teleport ? 1 : 0);
 
     gl.activeTexture(gl.TEXTURE0);
@@ -396,6 +408,11 @@ export class GLParticles {
     gl.uniform1f(L("uWarm"), u.warm);
     gl.uniform3f(L("uWarmCol"), u.warmCol[0], u.warmCol[1], u.warmCol[2]);
     gl.uniform1f(L("uSoft"), u.soft);
+    gl.uniform1f(L("uTime"), u.time);
+    gl.uniform1f(L("uSparkle"), u.sparkle);
+    gl.uniform1f(L("uFreePop"), u.freePop);
+    gl.uniform1f(L("uFreeSize"), u.freeSize);
+    gl.uniform4fv(L("uClicks"), u.clicks);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.textTex);
     gl.uniform1i(L("uText"), 0);

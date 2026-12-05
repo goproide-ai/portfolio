@@ -15,7 +15,7 @@ const INDEX = [
 ];
 
 export default function Home() {
-  const { theme, setTheme, isWhite } = useTheme();
+  const { theme, setTheme, isWhite, isSnow } = useTheme();
   const nameRef = useRef<HTMLHeadingElement>(null);
   const menuRef = useRef<HTMLElement>(null);
   const hoverRef = useRef(-1);
@@ -108,27 +108,55 @@ export default function Home() {
         className="absolute bottom-6 left-6 right-24 md:left-10 md:right-auto z-20 font-sans text-xs leading-5 animate-fadeIn"
         style={{ color: quiet, animationDelay: "2s", animationFillMode: "both" }}
       >
-        <span className="hidden md:inline">Move to bring the name into focus · Click to assemble · Scroll for the index</span>
-        <span className="md:hidden">Touch to focus · Tap to assemble · Scroll for the index</span>
+        {isSnow ? (
+          <>
+            <span className="hidden md:inline">Hold and flick to throw a snowball · Sweep through the drift · Scroll for the index</span>
+            <span className="md:hidden">Tap for a flurry · Scroll for the index</span>
+          </>
+        ) : (
+          <>
+            <span className="hidden md:inline">Move to bring the name into focus · Click to assemble · Scroll for the index</span>
+            <span className="md:hidden">Touch to focus · Tap to assemble · Scroll for the index</span>
+          </>
+        )}
       </p>
 
       {/* Theme toggle */}
       <div className="absolute bottom-5 right-6 md:right-10 z-20 flex items-center gap-2" role="group" aria-label="Color theme">
-        {(["black", "white"] as const).map((t) => {
+        {(["black", "white", "christmas"] as const).map((t) => {
           const active = theme === t;
+          const bg = t === "black" ? "#0a0a0a" : t === "white" ? "#f0f0f0" : "#0e1c36";
           return (
             <button
               key={t}
               onClick={() => setTheme(t)}
               aria-pressed={active}
-              aria-label={t === "black" ? "Dark theme" : "Light theme"}
-              className="w-7 h-7 border transition-colors duration-300"
+              aria-label={t === "black" ? "Dark theme" : t === "white" ? "Light theme" : "Christmas theme (snow)"}
+              title={t === "christmas" ? "Christmas" : undefined}
+              className="group flex w-7 h-7 items-center justify-center border transition-colors duration-300"
               style={{
-                backgroundColor: t === "black" ? "#0a0a0a" : "#f0f0f0",
+                backgroundColor: bg,
                 borderColor: active ? "#8B5CF6" : isWhite ? "#bbb" : "#444",
-                boxShadow: active ? "inset 0 0 0 2px " + (t === "black" ? "#0a0a0a" : "#f0f0f0") + ", inset 0 0 0 3px #8B5CF6" : "none",
+                boxShadow: active ? `inset 0 0 0 2px ${bg}, inset 0 0 0 3px #8B5CF6` : "none",
               }}
-            />
+            >
+              {t === "christmas" && (
+                <svg
+                  viewBox="0 0 24 24"
+                  width="14"
+                  height="14"
+                  aria-hidden="true"
+                  className="transition-transform duration-700 ease-out group-hover:rotate-[60deg] motion-reduce:transition-none"
+                  fill="none"
+                  stroke="#eaf2ff"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                >
+                  <path d="M12 2v20M3.34 7l17.32 10M3.34 17 20.66 7" />
+                  <path d="M9.5 3.5 12 6l2.5-2.5M9.5 20.5 12 18l2.5 2.5M3.3 10.6l3.4-.9-.9-3.4M20.7 13.4l-3.4.9.9 3.4M3.3 13.4l3.4.9-.9 3.4M20.7 10.6l-3.4-.9.9-3.4" />
+                </svg>
+              )}
+            </button>
           );
         })}
       </div>

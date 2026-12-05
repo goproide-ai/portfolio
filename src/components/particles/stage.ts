@@ -108,6 +108,20 @@ const DEFAULT_PALETTE: Palette = {
   glow: [1, 1, 1],
 };
 
+/** Christmas theme: snow white, a cold blue and a few warm lights. */
+const SNOW_PALETTE: Palette = {
+  light: [
+    [0.9, 0.95, 1],
+    [0.68, 0.8, 1],
+    [1, 0.84, 0.58],
+  ],
+  ink: [
+    [0.36, 0.46, 0.62],
+    [0.28, 0.38, 0.55],
+  ],
+  glow: [1, 0.93, 0.8],
+};
+
 function packPalette(p: Palette): Float32Array {
   return new Float32Array([...p.light[0], ...p.light[1], ...p.light[2], ...p.ink[0], ...p.ink[1]]);
 }
@@ -135,7 +149,7 @@ export interface PageConfig {
   softness?: number;
   /** how much loose particles gather into nebula banks and lanes, 0 (even dust) .. 1 */
   clump?: number;
-  /** 0 wake, 1 scatter, 2 orbit */
+  /** 0 wake, 1 scatter, 2 orbit rings */
   mouseMode?: 0 | 1 | 2;
   mouseRadius?: number;
   /** flow field: scale (1/px), speed, strength */
@@ -148,6 +162,9 @@ export interface PageConfig {
   lens?: number;
   /** how long the lens trail lingers, seconds */
   memory?: number;
+  /** a moving pointer opens a clear road through the shapes along its path,
+   *  0 (only the lens at the pointer) .. 1 */
+  road?: number;
   /** an autonomous lens drifts while the pointer is idle */
   wander?: boolean;
   /** a click briefly completes every shape */
@@ -156,6 +173,11 @@ export interface PageConfig {
   textDim?: number;
   /** render as dark ink regardless of the site theme (light pages) */
   ink?: boolean;
+  /** how the front layer mixes with a light page while drawing ink:
+   *  "multiply" (default, ink darkens the page) or "normal" (colour as is) */
+  inkBlend?: "multiply" | "normal";
+  /** 0 plain particles .. 1 twinkling star glints and soft orbs of light */
+  sparkle?: number;
   scenes: SceneDef[];
   /** canvas overlay: a living constellation (see network.ts) */
   network?: NetMode;
@@ -193,10 +215,12 @@ const DEFAULTS: Required<
     | "clickStrength"
     | "softness"
     | "clump"
+    | "road"
   >
 > = {
   softness: 0,
   clump: 1,
+  road: 1,
   layer: "back",
   hue: 0.3,
   population: 1,
@@ -219,6 +243,22 @@ const DEFAULTS: Required<
 };
 
 const AMBIENT: PageConfig = { key: "__ambient", scenes: [] };
+
+/**
+ * Christmas theme: behind the page the loose particles fall as a calm
+ * snowfall (the shapes still form, out of snow). The foreground snow, with
+ * the drifts and the play, is a separate overlay (components/snow).
+ */
+const SNOW: Partial<typeof DEFAULTS> = {
+  drift: [0, 120],
+  clump: 0.06,
+  streak: 0.004,
+  softness: 0.6,
+};
+/** share of the loose particles that falls as snow, and their size */
+const SNOW_FREE_POP = 0.16;
+const SNOW_FREE_SIZE = 1.7;
+const SNOW_PACKED = packPalette(SNOW_PALETTE);
 
 /** Particle counts per quality tier (multiples of the texture width). */
 const TIERS = [12288, 20480, 32768, 49152, 73728, 98304, 131072];
@@ -307,6 +347,9 @@ export class ParticleStage {
   private mobile = false;
   private reduced = false;
   private light = false;
+  /** the Christmas theme is on (snowNow follows it through a fade) */
+  private snowy = false;
+  private snowNow = false;
   private forced: string | null = null;
   private disposed = false;
   private lost = false;
@@ -316,6 +359,7 @@ export class ParticleStage {
   private mouse: MouseState = { x: -9999, y: -9999, vx: 0, vy: 0, on: 0, present: false, touch: false, idle: 999, moved: false };
   private rawMouse = { x: -9999, y: -9999, t: 0, inside: false };
   private lastMouse = { x: 0, y: 0 };
+  private roadLast = { x: 0, y: 0, ok: false };
   private scanU: [number, number, number, number] = [0, 1, 0, 0];
   private scrollY = 0;
   private lastScroll = 0;
@@ -369,6 +413,8 @@ export class ParticleStage {
     this.count = TIERS[this.tier];
     this.light = document.documentElement.classList.contains("theme-white");
     this.lightNow = this.light;
+    this.snowy = document.documentElement.classList.contains("theme-christmas");
+    this.snowNow = this.snowy;
 
     this.onLost = (e: Event) => {
       e.preventDefault();
@@ -556,6 +602,8 @@ export class ParticleStage {
     this.ro.observe(document.body);
 
     this.mo = new MutationObserver(() => {
+      // (the frame loop fades over to snow and back)
+      this.snowy = document.documentElement.classList.contains("theme-christmas");
       const light = document.documentElement.classList.contains("theme-white");
       // The frame loop fades the particles out, switches mode, fades in.
       // Scenes may pick theme-specific sources (dark ink needs a light
@@ -603,8 +651,14 @@ export class ParticleStage {
   /* --------------------------------------------------------------- config */
 
   private opt<K extends keyof typeof DEFAULTS>(k: K): (typeof DEFAULTS)[K] {
+    if (this.snowing && SNOW[k] !== undefined) return SNOW[k] as (typeof DEFAULTS)[K];
     const v = this.cfg[k as keyof PageConfig];
     return (v === undefined ? DEFAULTS[k] : v) as (typeof DEFAULTS)[K];
+  }
+
+  /** snow is falling: the Christmas theme, on pages behind the content */
+  private get snowing() {
+    return this.snowNow && this.cfg.layer !== "front";
   }
 
   setConfig(cfg: PageConfig | null) {
@@ -645,7 +699,7 @@ export class ParticleStage {
     this.text.schedule(this.t + 0.25);
     this.attachFrame();
     this.applyLayer();
-    this.net.setMode(next.network ?? null, this.mobile);
+    this.net.setMode(next.network ?? null, this.mobile, next.mouseRadius ?? DEFAULTS.mouseRadius);
     this.rebuild();
   }
 
@@ -663,7 +717,7 @@ export class ParticleStage {
     const front = this.opt("layer") === "front";
     const parent = this.canvas.parentElement;
     if (parent) parent.style.zIndex = front ? "40" : "-1";
-    const blend = front ? (this.isLight ? "multiply" : "screen") : "normal";
+    const blend = front ? (this.isLight ? (this.cfg.inkBlend ?? "multiply") : "screen") : "normal";
     // The fixed layer is its own stacking context, so the blend has to sit on
     // the layer itself to mix with the page underneath (on the canvases it
     // would only blend with the empty layer).
@@ -905,12 +959,21 @@ export class ParticleStage {
     const k = 1 - Math.exp(-dt * 30);
     const px = m.x;
     const py = m.y;
+    let snapped = false;
     if (m.moved) {
-      m.x += (raw.x - m.x) * k;
-      m.y += (raw.y - m.y) * k;
+      if (m.on < 0.02) {
+        // The pointer comes back after leaving (or a new touch lands): start
+        // where it is instead of sweeping across from where it was last.
+        snapped = true;
+        m.x = raw.x;
+        m.y = raw.y;
+      } else {
+        m.x += (raw.x - m.x) * k;
+        m.y += (raw.y - m.y) * k;
+      }
     }
-    const ivx = (m.x - px) / dt;
-    const ivy = (m.y - py) / dt;
+    const ivx = snapped ? 0 : (m.x - px) / dt;
+    const ivy = snapped ? 0 : (m.y - py) / dt;
     m.vx += (clamp(ivx, -4000, 4000) - m.vx) * Math.min(1, dt * 12);
     m.vy += (clamp(ivy, -4000, 4000) - m.vy) * Math.min(1, dt * 12);
     const target = m.present ? (m.touch && m.idle > 1.2 ? 0 : 1) : 0;
@@ -979,10 +1042,12 @@ export class ParticleStage {
 
     // ---- light/ink mode changes fade through transparent
     const inkFade = cfg.inkFade && !this.reduced ? 1 / cfg.inkFade : 0;
-    if (this.wantLight() !== this.lightNow) {
-      this.modeFade = Math.max(0, this.modeFade - dt * (inkFade || 6));
+    if (this.wantLight() !== this.lightNow || this.snowy !== this.snowNow) {
+      const fadeK = this.snowy !== this.snowNow ? 2.5 : inkFade || 6;
+      this.modeFade = Math.max(0, this.modeFade - dt * fadeK);
       if (this.modeFade === 0) {
         this.lightNow = this.wantLight();
+        this.snowNow = this.snowy;
         this.applyLayer();
       }
     } else {
@@ -1017,12 +1082,18 @@ export class ParticleStage {
 
     const pa = this.paramsFor(this.mixer.a);
     const pb = this.paramsFor(this.mixer.b);
-    const flow = this.opt("flow");
+    let flow = this.opt("flow");
     // A phone sees a narrow slice of the noise field, so the loose particles
     // would pile into one or two banks; a finer field keeps several filaments.
     const fscale = clamp(1300 / Math.max(this.w, this.h, 1), 1, 1.7);
     const reduced = this.reduced;
     const mm = this.opt("mouseMode");
+    // Snow sways rather than swirls.
+    if (this.snowing) flow = [flow[0], flow[1] * 0.8, Math.min(flow[2], 70)];
+    // Orbit rings: about the same few hundred ring particles whatever the
+    // tier (a fixed share would turn the rings into solid hoops on big ones).
+    const full0 = this.count * clamp(this.opt("population"), 0, 1);
+    const orbit: [number, number, number, number] = [clamp(700 / Math.max(1, full0), 0, 0.2), 240, 1.6, 0];
 
     gl.step({
       dt: reduced ? 0.016 : dt,
@@ -1048,6 +1119,7 @@ export class ParticleStage {
       drift: reduced ? [0, 0] : this.opt("drift"),
       mouseK: this.opt("mouseStrength"),
       clump: clamp(this.opt("clump"), 0, 1),
+      orbit,
       teleport: reduced,
       sweep: [sweepX, 70],
     });
@@ -1077,14 +1149,22 @@ export class ParticleStage {
       shapeAlpha: this.opt("shapeAlpha") * dks,
       scan: this.scanU,
       textDim: this.opt("textDim"),
-      palette: this.palette,
+      palette: this.snowing ? SNOW_PACKED : this.palette,
       pop,
       warm: clamp(this.opt("warmth"), 0, 1),
-      warmCol: this.glowCol,
+      warmCol: this.snowing ? (SNOW_PALETTE.glow as Rgb) : this.glowCol,
       soft,
+      time: reduced ? 0 : this.t,
+      sparkle: clamp(this.cfg.sparkle ?? 0, 0, 1),
+      freePop: this.snowing ? SNOW_FREE_POP : 1,
+      freeSize: this.snowing ? SNOW_FREE_SIZE : 1,
+      clicks: this.clicks,
     });
 
-    if (cfg.network) this.net.step(this.t, dt, m, this.isLight, reduced, this.revealMul, reduced ? 0 : sd);
+    if (cfg.network) {
+      this.net.snowy = this.snowing;
+      this.net.step(this.t, dt, m, this.isLight, reduced, this.revealMul, reduced ? 0 : sd);
+    }
 
     if (this.ready && !this.readyFired) {
       this.readyFired = true;
@@ -1170,6 +1250,45 @@ export class ParticleStage {
       }
     };
     if (m.on > 0.01) lens(m.x, m.y, R * 1.2, m.on, 0.7);
+    // A moving pointer opens a road: a flat-topped band along its path, so
+    // the shapes it crosses come into full focus behind it and close again
+    // as the memory fades. Only motion draws it; a resting pointer keeps the
+    // soft lens above (a flat disc under a still pointer read as a clipped
+    // window). Finger drags are page scrolls, so touch draws no road.
+    const roadK = clamp(this.opt("road"), 0, 1) * m.on * (m.touch || this.reduced ? 0 : 1);
+    const sp = Math.hypot(m.vx, m.vy);
+    const ramp = clamp((sp - 40) / 220, 0, 1);
+    const rk = roadK * ramp * ramp * (3 - 2 * ramp);
+    const last = this.roadLast;
+    if (rk > 0.01 && last.ok) {
+      const dx = m.x - last.x;
+      const dy = m.y - last.y;
+      const len = Math.hypot(dx, dy);
+      // (a pointer that comes back is snapped, not swept, so a segment is
+      // always a path the pointer took; this only guards against hitches)
+      if (len < R * 2.5) {
+        const rr = R * 0.95;
+        const n = Math.max(1, Math.ceil(len / (rr * 0.16)));
+        for (let i = 1; i <= n; i++) {
+          const x = (last.x + (dx * i) / n) * sx;
+          const y = (last.y + (dy * i) / n) * sy;
+          const g = c.createRadialGradient(x, y, 0, x, y, rr * sx);
+          g.addColorStop(0, grey(rk));
+          g.addColorStop(0.5, grey(rk));
+          g.addColorStop(0.66, grey(rk * 0.86));
+          g.addColorStop(0.78, grey(rk * 0.55));
+          g.addColorStop(0.89, grey(rk * 0.24));
+          g.addColorStop(1, "rgb(0,0,0)");
+          c.fillStyle = g;
+          c.beginPath();
+          c.arc(x, y, rr * sx, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+    }
+    last.x = m.x;
+    last.y = m.y;
+    last.ok = m.on > 0.01;
     // Autonomous lens while nobody is steering (always on touch screens): a
     // broad, faint drift of focus rather than a second cursor.
     const idle = !m.present || m.idle > 5;

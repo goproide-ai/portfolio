@@ -9,8 +9,9 @@
  * them aside as it moves, and a click sends a wave of light outwards.
  *
  *   neural  — the network itself (Activities)
- *   magnet  — the same constellation, swirling into a loose galaxy around
- *             the cursor while it is on the page (Contact)
+ *   magnet  — the same constellation around the particles' orbit rings
+ *             (Contact): it leans gently towards the cursor, keeps the
+ *             rings clear and reaches out to them with fine tethers
  */
 
 import type { MouseState } from "./stage";
@@ -29,8 +30,6 @@ interface Node {
   tw: number;
   /** activation 0..1: lit by signals, the cursor, ripples */
   act: number;
-  /** magnet: orbit radius as a multiple of the ring */
-  orb: number;
 }
 
 interface Signal {
@@ -59,6 +58,8 @@ const SPRITE = 64;
 /** rgb triplets: [violet, sky, highlight] for light-on-dark and for ink-on-white */
 const DARK = ["167, 139, 250", "56, 189, 248", "255, 255, 255"];
 const INK = ["76, 29, 149", "3, 105, 161", "46, 16, 101"];
+/** Christmas theme: frosty blue lines and warm, lamp-lit nodes */
+const FROST = ["176, 204, 255", "255, 226, 178", "255, 255, 255"];
 
 function clamp(v: number, a: number, b: number) {
   return v < a ? a : v > b ? b : v;
@@ -135,7 +136,13 @@ export class NetLayer {
     f[8] = 0.35 * Math.sqrt((0.011 * 0.0092) / (f[4] * f[5]));
   }
 
-  setMode(mode: NetMode | null, mobile: boolean) {
+  /** magnet: radius of the outermost orbit ring of the particles (px) */
+  private ringR = 190;
+  /** Christmas theme colours */
+  snowy = false;
+
+  setMode(mode: NetMode | null, mobile: boolean, ringR = 190) {
+    this.ringR = ringR;
     this.mode = mode;
     this.signals = [];
     this.ripples = [];
@@ -150,7 +157,6 @@ export class NetLayer {
       ph: Math.random() * 100,
       tw: 0.6 + Math.random() * 1.6,
       act: 0,
-      orb: 0.45 + Math.random() * 1.9,
     }));
     this.link = new Float32Array(n * n);
     this.adj = Array.from({ length: n }, () => []);
@@ -220,7 +226,7 @@ export class NetLayer {
     const mx = m.x;
     const my = m.y;
     const magnet = this.mode === "magnet";
-    const ring = Math.min(140, Math.max(80, w * 0.08));
+    const ringR = this.ringR;
     const moving = Math.hypot(m.vx, m.vy) > 30;
 
     /* ------------------------------------------------------------ motion */
@@ -231,22 +237,27 @@ export class NetLayer {
         const f = this.flow(n.x, n.y, t);
         let tx = f.x * 4300 * depth + Math.sin(t * 0.21 + n.ph) * 4;
         let ty = f.y * 4300 * depth + Math.cos(t * 0.17 + n.ph * 0.6) * 4;
-        let k = 1.1;
+        const k = 1.1;
         if (on > 0.02) {
           const dx = n.x - mx;
           const dy = n.y - my;
           const d = Math.hypot(dx, dy) + 0.001;
           if (magnet) {
-            // A loose galaxy: every node keeps its own orbit radius, inner
-            // ones turn faster, so the swirl never collapses into one ring.
-            const r = ring * n.orb;
-            const vt = 150 * Math.sqrt(ring / Math.max(40, r)) * (0.75 + 0.5 * n.z);
-            const vr = clamp((r - d) * 2.2, -260, 260);
-            const ox = (dx / d) * vr - (dy / d) * vt;
-            const oy = (dy / d) * vr + (dx / d) * vt;
-            tx += (ox - tx) * on;
-            ty += (oy - ty) * on;
-            k = 1.1 + 1.4 * on;
+            // A gentle pull towards the cursor from around the rings, and a
+            // soft push out of them: the constellation gathers loosely
+            // around the orbit system without crowding or circling it.
+            const keep = ringR * 1.12;
+            const reach = ringR * 2.2;
+            if (d < keep) {
+              const q = 1 - d / keep;
+              tx += (dx / d) * 70 * q * on;
+              ty += (dy / d) * 70 * q * on;
+            } else if (d < reach) {
+              const q = Math.sin(((d - keep) / (reach - keep)) * Math.PI);
+              tx -= (dx / d) * 14 * q * on;
+              ty -= (dy / d) * 14 * q * on;
+            }
+            if (d < reach) n.act = Math.max(n.act, 0.35 * (1 - d / reach) * on);
           } else {
             // The cursor wades through: nearby nodes are pushed aside and
             // dragged along a little, and they wake up.
@@ -267,16 +278,12 @@ export class NetLayer {
         n.vy += (ty - n.vy) * Math.min(1, dt * k);
         n.x += n.vx * dt;
         n.y += n.vy * dt - scrollDelta * (0.12 + 0.4 * n.z);
-        // Wrap around the edges, but not while the magnet swirl holds the
-        // node (its wide outer orbits pass off screen near an edge and would
-        // come back across the whole page), and a node far out re-enters at
-        // the opposite margin instead of appearing inside the view.
-        if (!(magnet && on > 0.02)) {
-          if (n.x < -40) n.x = Math.max(n.x + w + 80, w + 20);
-          else if (n.x > w + 40) n.x = Math.min(n.x - w - 80, -20);
-          if (n.y < -40) n.y = Math.max(n.y + h + 80, h + 20);
-          else if (n.y > h + 40) n.y = Math.min(n.y - h - 80, -20);
-        }
+        // Wrap around the edges; a node far out re-enters at the opposite
+        // margin instead of appearing inside the view.
+        if (n.x < -40) n.x = Math.max(n.x + w + 80, w + 20);
+        else if (n.x > w + 40) n.x = Math.min(n.x - w - 80, -20);
+        if (n.y < -40) n.y = Math.max(n.y + h + 80, h + 20);
+        else if (n.y > h + 40) n.y = Math.min(n.y - h - 80, -20);
       }
     }
     for (const n of nodes) n.act = Math.max(0, n.act - dt * 1.1);
@@ -393,16 +400,16 @@ export class NetLayer {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     ctx.globalCompositeOperation = light ? "source-over" : "lighter";
-    const pal = light ? INK : DARK;
+    const pal = light ? INK : this.snowy ? FROST : DARK;
     const inkK = light ? 0.75 : 1;
-    // The magnet constellation shares the page with a bright particle
-    // vortex: it needs more presence to read as more than stray dots.
+    // The magnet constellation shares the page with bright particle orbit
+    // rings: it needs more presence to read as more than stray dots.
     const boost = magnet ? 1.55 : 1;
     const segs = this.segs;
     const tris = this.tris;
     for (const b of segs) b.length = 0;
     for (const b of tris) b.length = 0;
-    const Dc = magnet ? ring * 2.4 : Math.min(280, Math.max(160, w * 0.2));
+    const Dc = magnet ? ringR * 2.1 : Math.min(280, Math.max(160, w * 0.2));
 
     // links (and the faint facets between three linked nodes)
     let triCount = 0;
@@ -445,16 +452,29 @@ export class NetLayer {
         }
       }
     }
-    // the cursor reaches out to the nodes around it
+    // The cursor reaches out to the nodes around it. In magnet mode the
+    // tethers start at the outer orbit ring, not at the cursor, so nothing
+    // crosses the rings.
     if (on > 0.02) {
       for (let i = 0; i < N; i++) {
         const n = nodes[i];
-        const d = Math.hypot(n.x - mx, n.y - my);
+        const dx = n.x - mx;
+        const dy = n.y - my;
+        const d = Math.hypot(dx, dy);
         if (d > Dc) continue;
-        const al = (1 - d / Dc) * (magnet ? 0.55 : 0.5) * on * fade * inkK * (0.5 + 0.5 * n.z);
+        let x0 = mx;
+        let y0 = my;
+        let al = (1 - d / Dc) * 0.5 * on * fade * inkK * (0.5 + 0.5 * n.z);
+        if (magnet) {
+          const r0 = ringR * 1.04;
+          if (d < r0 + 12) continue;
+          x0 = mx + (dx / d) * r0;
+          y0 = my + (dy / d) * r0;
+          al = (1 - (d - r0) / (Dc - r0)) * 0.42 * on * fade * inkK * (0.5 + 0.5 * n.z);
+        }
         if (al < 0.008) continue;
         const lv = Math.min(ALEVELS - 1, Math.floor((al / AMAX) * ALEVELS));
-        segs[(1 * WIDTHS.length + 0) * ALEVELS + lv].push(mx, my, n.x, n.y);
+        segs[(1 * WIDTHS.length + 0) * ALEVELS + lv].push(x0, y0, n.x, n.y);
       }
     }
 

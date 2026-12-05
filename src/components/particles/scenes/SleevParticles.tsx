@@ -1,13 +1,14 @@
 "use client";
 
 /**
- * Sleev: a calm, warm field over the microsite. Sparse motes of light drift
- * slowly upward like dust in afternoon sun; where the cursor passes they
- * warm up and glow for a moment, and the pointer only stirs them gently.
- * No figures, scans or flashes: the microsite carries the story, the
- * particles only add warmth. Its sections alternate cream and near-black,
- * so the motes switch between warm sepia ink and amber light, fading
- * slowly between the two.
+ * Sleev: a calm, healing shimmer over the microsite. Soft orbs of light rise
+ * slowly while small star glints twinkle, each at its own unhurried pace,
+ * flaring briefly into a four-point star. Where the cursor passes, the glints
+ * along its path light up together and fade back one by one; a click sends a
+ * ring of light outwards that sets them alight. No figures, scans or pushes:
+ * the microsite carries the story. On its dark sections the light is warm
+ * white, butter and coral; on the cream ones it turns honey gold, drawn as
+ * colour (not multiplied into the page, which read as dust).
  */
 
 import { useEffect, type RefObject } from "react";
@@ -18,20 +19,19 @@ interface Props {
   frameRef: RefObject<HTMLIFrameElement | null>;
 }
 
-const WARM: Palette = {
-  // amber, candle cream and a soft terracotta (light on the dark sections)
+const SHIMMER: Palette = {
+  // warm white, butter and a soft coral: the microsite's accents, lifted to light
   light: [
-    [0.97, 0.73, 0.45],
-    [0.99, 0.87, 0.68],
-    [0.93, 0.56, 0.4],
+    [1, 0.96, 0.88],
+    [1, 0.87, 0.56],
+    [1, 0.72, 0.64],
   ],
-  // honey and caramel (ink on the cream sections: multiplied over cream
-  // they read as sunlit dust, not as specks)
+  // honey gold and a peach glow on the cream sections
   ink: [
-    [0.8, 0.58, 0.34],
-    [0.7, 0.45, 0.26],
+    [0.93, 0.7, 0.3],
+    [0.97, 0.68, 0.48],
   ],
-  glow: [1, 0.8, 0.55],
+  glow: [1, 0.93, 0.72],
 };
 
 /** Luminance and alpha of a computed rgb()/rgba() colour. */
@@ -99,35 +99,37 @@ export default function SleevParticles({ frameRef }: Props) {
       key: "sleev",
       layer: "front",
       ink: true,
-      palette: WARM,
+      inkBlend: "normal",
+      palette: SHIMMER,
       hue: 0.1,
-      // few, large, soft motes spread evenly: floating dust, not a swarm
-      // gathered into banks (tiny crisp dots read as specks on the cream)
-      population: 0.13,
-      size: 4.2,
+      // a sparse field: about half twinkling glints, half soft orbs of light
+      sparkle: 1,
+      population: 0.036,
+      size: 3.6,
       softness: 1,
-      clump: 0.12,
-      streak: 0.004,
-      freeAlpha: 0.28,
+      clump: 0.1,
+      streak: 0,
+      freeAlpha: 0.55,
       shapeAlpha: 0.5,
       // slow, wide eddies and a gentle rise
-      flow: [0.0011, 0.03, 38],
-      drift: [0, -16],
-      // the pointer stirs the motes a little and warms them where it passes
+      flow: [0.0011, 0.03, 30],
+      drift: [0, -12],
+      // the pointer barely stirs the light; its path sets the glints alight
       mouseMode: 0,
       mouseRadius: 170,
-      mouseStrength: 0.5,
-      warmth: 0.85,
-      lens: 210,
-      memory: 2.4,
+      mouseStrength: 0.3,
+      warmth: 1,
+      lens: 140,
+      memory: 2.2,
+      road: 0.8,
       wander: false,
       clickFlash: false,
-      clickStrength: 0.25,
+      clickStrength: 0.08,
       inkFade: 0.7,
       frame: () => frameRef.current,
       scenes: [],
       onFrame: (f) => {
-        // Warm sepia ink on the cream sections, amber light on the dark ones.
+        // Honey-gold glints on the cream sections, warm light on the dark ones.
         const d = doc();
         if (d && f.t - lumAt > 0.25) {
           lumAt = f.t;

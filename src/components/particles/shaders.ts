@@ -97,7 +97,7 @@ uniform vec2 uMouse;
 uniform vec2 uMouseVel;
 uniform float uMouseOn;
 uniform float uMouseRadius;
-uniform int uMouseMode;            // 0 wake, 1 repel (scatter), 2 attract (orbit)
+uniform int uMouseMode;            // 0 wake, 1 repel (scatter), 2 orbit rings
 uniform sampler2D uTrail;          // lens memory, red channel
 uniform sampler2D uShapes;
 uniform int uTexW;
@@ -117,6 +117,7 @@ uniform vec3 uFlow;                // scale (1/px), speed, strength (px/s^2)
 uniform vec2 uDrift;               // steady drift of loose particles (px/s^2)
 uniform float uMouseK;             // scales the pointer forces
 uniform float uClump;              // 0 evenly spread dust .. 1 nebula banks and lanes
+uniform vec4 uOrbit;               // orbit rings: share of particles that join, clearing, glow, -
 uniform float uTeleport;           // reduced motion: snap to targets
 
 ${NOISE}
@@ -186,9 +187,34 @@ void main() {
     w = clamp(w * vis, 0.0, 1.0);
   }
 
+  vec2 dm = p - uMouse;
+  float rm = length(dm) + 0.001;
+  float R = uMouseRadius;
+  float fall = exp(-(rm * rm) / (R * R)) * uMouseOn;
+  vec2 nd = dm / rm;
+  vec2 tg = vec2(-nd.y, nd.x);
+
+  // Orbit rings (mode 2): a small, fixed share of the particles settles on
+  // three thin concentric rings around the cursor and circles it calmly,
+  // inner rings a little faster; the rings travel with the cursor. Each
+  // particle has its own lane, so the rings stay evenly thin.
+  float orbit = 0.0;
+  float onRing = 0.0;
+  vec2 vOrbit = vec2(0.0);
+  if (uMouseMode == 2) {
+    float join = step(fract(aSeed.w * 7.31 + aSeed.y * 3.17), uOrbit.x);
+    float lane = floor(fract(aSeed.y * 13.7 + aSeed.z * 5.1) * 3.0);
+    float Rr = R * (0.42 + 0.29 * lane) + (fract(aSeed.z * 31.7) - 0.5) * 4.0;
+    float omega = lane < 0.5 ? 1.25 : (lane < 1.5 ? 0.9 : 0.68);
+    orbit = join * exp(-(rm * rm) / (R * R * 6.0)) * uMouseOn * (1.0 - w);
+    vOrbit = tg * omega * Rr + nd * clamp((Rr - rm) * 3.2, -260.0, 260.0) + uMouseVel;
+    float q = (rm - Rr) / 16.0;
+    onRing = orbit * exp(-q * q);
+  }
+
   // ---- forces
   vec4 fn = flowNoise(p * uFlow.x + aSeed.zw * 0.08, uTime * uFlow.y);
-  vec2 acc = (fn.xy - fn.zw * 0.42 * uClump) * uFlow.z * depth * (1.0 - 0.85 * w);
+  vec2 acc = (fn.xy - fn.zw * 0.42 * uClump) * uFlow.z * depth * (1.0 - 0.85 * w) * (1.0 - 0.9 * min(orbit * 4.0, 1.0));
   acc += uDrift * depth * (1.0 - w);
   // Large-scale cloud density for free particles (stored in the brightness
   // slot while a particle is loose): bright banks and dark lanes.
@@ -202,19 +228,20 @@ void main() {
   // Excited groups shimmer.
   acc += vec2(sin(uTime * 23.0 + aSeed.y * 80.0), cos(uTime * 19.0 + aSeed.x * 70.0)) * glow * 650.0;
 
-  vec2 dm = p - uMouse;
-  float rm = length(dm) + 0.001;
-  float R = uMouseRadius;
-  float fall = exp(-(rm * rm) / (R * R)) * uMouseOn;
-  vec2 nd = dm / rm;
-  vec2 tg = vec2(-nd.y, nd.x);
   if (uMouseMode == 1) {
     acc += (nd * 5200.0 + tg * 2400.0) * fall * uMouseK;
+    acc += uMouseVel * fall * 2.6 * (1.0 - 0.6 * w) * uMouseK;
   } else if (uMouseMode == 2) {
-    float f2 = exp(-(rm * rm) / (R * R * 9.0)) * uMouseOn;
-    acc += (-nd * 1100.0 * smoothstep(24.0, 160.0, rm) + tg * 820.0) * f2 * (1.0 - w) * uMouseK;
+    // ring members match the orbit velocity (no overshoot, no spiralling
+    // mess); the rest of the field eases out of the rings' way and only
+    // feels a light wake
+    acc += (vOrbit - v) * 7.0 * orbit * uMouseK;
+    float clear = exp(-(rm * rm) / (R * R * 1.4)) * uMouseOn * (1.0 - w) * (1.0 - min(orbit * 4.0, 1.0));
+    acc += nd * uOrbit.y * clear * uMouseK;
+    acc += uMouseVel * fall * 1.2 * (1.0 - w) * (1.0 - min(orbit * 4.0, 1.0)) * uMouseK;
+  } else {
+    acc += uMouseVel * fall * 2.6 * (1.0 - 0.6 * w) * uMouseK;
   }
-  acc += uMouseVel * fall * 2.6 * (1.0 - 0.6 * w) * uMouseK;
 
   for (int k = 0; k < 4; k++) {
     vec4 c = uClicks[k];
@@ -240,7 +267,7 @@ void main() {
   p.y -= uScrollDelta * par;
   vec2 visVel = v + vec2(0.0, -uScrollDelta / max(dt, 0.001) * par);
 
-  if (w < 0.03) {
+  if (w < 0.03 && orbit < 0.05) {
     float m = 40.0;
     if (p.x < -m) p.x += uView.x + 2.0 * m; else if (p.x > uView.x + m) p.x -= uView.x + 2.0 * m;
     if (p.y < -m) p.y += uView.y + 2.0 * m; else if (p.y > uView.y + m) p.y -= uView.y + 2.0 * m;
@@ -260,6 +287,7 @@ void main() {
   }
 
   float rev = mix(aInfo.x, w, rs);
+  cloud = mix(cloud, uOrbit.z, clamp(onRing * 1.6, 0.0, 1.0));
   float shapeB = has ? T.a * (1.0 + 1.3 * glow) : 0.0;
   float bri = mix(aInfo.y, mix(cloud, shapeB, clamp(w * 1.6, 0.0, 1.0)), rs);
   vPosVel = vec4(p, v);
@@ -298,12 +326,19 @@ uniform float uPop;      // share of the particles that is drawn
 uniform sampler2D uTrail; // lens memory (r)
 uniform float uWarm;     // particles glow along the lens memory
 uniform vec3 uWarmCol;
+uniform float uTime;
+uniform float uSparkle;  // 0 plain particles .. 1 twinkling glints and soft light orbs
+uniform float uFreePop;  // share of the loose particles that is drawn
+uniform float uFreeSize; // size of loose particles relative to shape particles
+uniform vec4 uClicks[4]; // x, y, age (s), strength: a passing wave sets glints alight
 
 out vec2 vLocal;
 out float vHalfLen;
 out float vRad;
 out vec3 vColor;
 out float vA;
+out float vStar;         // 0 round mote .. 1 four-point star glint
+out vec2 vRot;           // the glint's orientation (cos, sin)
 
 void main() {
   // A sparser page simply leaves part of the particles undrawn (outside the
@@ -315,6 +350,8 @@ void main() {
     vRad = 1.0;
     vColor = vec3(0.0);
     vA = 0.0;
+    vStar = 0.0;
+    vRot = vec2(1.0, 0.0);
     return;
   }
   int c = gl_VertexID;
@@ -329,7 +366,45 @@ void main() {
   float sp = length(vel);
   vec2 dir = sp > 0.5 ? vel / sp : vec2(1.0, 0.0);
   float rad = uSize * (0.55 + aSeed.y * 0.9) * mix(0.75 + 0.5 * depth, 1.15, rev) * (1.0 + 0.45 * warm);
-  float len = min(sp * uStreak, 96.0);
+  rad *= mix(uFreeSize, 1.0, rev);
+  // loose particles riding an orbit ring (brightness above the cloud range)
+  // are drawn a little larger and brighter, so the rings read as clean lines
+  float ringK = (1.0 - rev) * smoothstep(1.02, 1.4, bri);
+  rad *= 1.0 + 0.45 * ringK;
+
+  // Sparkle: part of the particles are star glints that twinkle each at its
+  // own slow pace (brief, bright peaks), the others soft orbs of light that
+  // breathe. The cursor's trail and a click wave set the glints alight.
+  float star = 0.0;
+  float twk = 1.0;
+  if (uSparkle > 0.0) {
+    float h1 = fract(aSeed.y * 17.3 + aSeed.z * 7.7);
+    float h2 = fract(aSeed.z * 23.1 + aSeed.w * 5.3);
+    star = step(h1, 0.55);
+    float ph = h2 * 6.2831853;
+    float s1 = sin(uTime * (0.45 + 0.9 * h1) + ph);
+    float tw = 0.5 + 0.5 * s1;
+    // a short peak once per cycle (sin^16: about a tenth of the time)
+    float pk = max(s1, 0.0);
+    pk *= pk;
+    pk *= pk;
+    pk *= pk;
+    pk *= pk;
+    float lit = warm;
+    for (int k = 0; k < 4; k++) {
+      vec4 c = uClicks[k];
+      if (c.w <= 0.0) continue;
+      float rc = length(pos - c.xy);
+      float q = (rc - c.z * 420.0) / 70.0;
+      lit = max(lit, exp(-q * q) * exp(-c.z * 0.8));
+    }
+    float glint = max(pk, clamp(lit, 0.0, 1.0));
+    // glints: a dim spark most of the time, a bright four-point star at the peak
+    // orbs: larger, softer and slowly breathing
+    twk = mix(0.55 + 0.45 * tw, 0.1 + 0.9 * glint, star);
+    rad *= mix(1.0 + 2.4 * uSparkle, (0.6 + 0.75 * glint) * 3.4, star);
+  }
+  float len = min(sp * uStreak, 96.0) * (1.0 - star);
   float halfLen = len * 0.5;
   vec2 center = pos - dir * halfLen;
   vec2 nrm = vec2(-dir.y, dir.x);
@@ -352,7 +427,7 @@ void main() {
   vec3 col = mix(base * (0.5 + 0.5 * depth) * (0.8 + 0.45 * cloud), lit, rev);
   col = mix(col, vec3(1.0), clamp(scan * 0.6, 0.0, 0.7));
   float a = mix(uFreeAlpha * (0.3 + 0.7 * depth) * (0.18 + 1.05 * cloud), uShapeAlpha * (0.45 + 0.55 * min(bri, 1.6)), rev);
-  a *= 1.0 + scan;
+  a *= (1.0 + scan) * (1.0 + 0.6 * ringK);
   a *= clamp((rad * 2.0) / (rad * 2.0 + len * 0.55), 0.22, 1.0);
 
   // Keep the copy readable: particles thin out behind text. Dense shapes
@@ -373,8 +448,24 @@ void main() {
     col = mix(col, uWarmCol, clamp(warm * 0.75, 0.0, 0.75));
     a *= 1.0 + 1.6 * warm;
   }
+  if (uSparkle > 0.0) {
+    // glints run white-hot at the core on dark sections; orbs stay faint
+    // (on a light page an orb of light can only tint it: fainter still)
+    float orbA = mix(1.0, uLight > 0.5 ? 0.16 : 0.3, uSparkle);
+    a *= mix(orbA, 2.6, star) * twk;
+    if (uLight < 0.5) col = mix(col, vec3(1.0), 0.35 * star * twk);
+  }
+  // A sparser field of loose particles (snow) keeps the shapes whole: a
+  // particle fades in as it joins a shape.
+  if (uFreePop < 1.0) {
+    float keep = step(fract(aSeed.w * 7.31 + aSeed.y * 3.17), uFreePop);
+    a *= mix(keep, 1.0, smoothstep(0.05, 0.6, rev));
+  }
   vColor = col;
   vA = clamp(a, 0.0, 1.0) * uAlpha;
+  vStar = star;
+  float ang = (fract(aSeed.x * 11.3 + aSeed.w * 2.9) - 0.5) * 0.9 + uTime * 0.08 * (fract(aSeed.z * 5.7) - 0.5);
+  vRot = vec2(cos(ang), sin(ang));
 }
 `;
 
@@ -385,9 +476,24 @@ in float vHalfLen;
 in float vRad;
 in vec3 vColor;
 in float vA;
+in float vStar;
+in vec2 vRot;
 uniform float uSoft;     // 0 crisp dots .. 1 soft, bokeh-like motes
 out vec4 o;
 void main() {
+  if (vStar > 0.5) {
+    // A four-point glint: a small hot core, two thin tapering rays and a
+    // faint halo. The quad spans the rays; the core is a third of it.
+    vec2 q = vec2(vRot.x * vLocal.x + vRot.y * vLocal.y, -vRot.y * vLocal.x + vRot.x * vLocal.y) / vRad * 3.4;
+    float r2 = dot(q, q);
+    float core = exp(-r2 * 2.4);
+    float rx = exp(-abs(q.y) * 9.0) * pow(max(0.0, 1.0 - abs(q.x) / 3.4), 2.0);
+    float ry = exp(-abs(q.x) * 9.0) * pow(max(0.0, 1.0 - abs(q.y) / 3.4), 2.0);
+    float a = clamp(core + 0.75 * max(rx, ry) + 0.18 * exp(-r2 * 0.45), 0.0, 1.0) * vA;
+    if (a < 0.002) discard;
+    o = vec4(mix(vColor, vec3(1.0), core * 0.5) * a, a);
+    return;
+  }
   float dx = max(abs(vLocal.x) - vHalfLen, 0.0);
   float d = length(vec2(dx, vLocal.y)) / vRad;
   float alpha = mix(1.0 - smoothstep(0.3, 1.0, d), exp(-d * d * 3.2) * (1.0 - smoothstep(0.8, 1.0, d)), uSoft);
