@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useRef, useState } from "react";
 import HomeParticles from "@/components/particles/scenes/HomeParticles";
 import { useTheme } from "@/context/ThemeContext";
+import { readCarolPreference, startCarol } from "@/components/carol/carol";
 
 const INDEX = [
   { href: "/works", label: "WORKS", desc: "Selected industrial design · 2018–2025" },
@@ -148,7 +149,12 @@ export default function Home() {
             return (
               <button
                 key={t}
-                onClick={() => setTheme(t)}
+                onClick={() => {
+                  setTheme(t);
+                  // Carols may only start inside a click, so the Christmas button starts them right here
+                  // (unless the visitor switched them off with the nav toggle).
+                  if (t === "christmas" && readCarolPreference() !== "off") startCarol();
+                }}
                 aria-pressed={active}
                 aria-label={t === "black" ? "Dark theme" : t === "white" ? "Light theme" : "Christmas theme (snow)"}
                 title={t === "christmas" ? "Christmas" : undefined}
