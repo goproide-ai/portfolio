@@ -157,6 +157,8 @@ html.theme-white [class~="bg-[#0a0a0a]"] { background-color: #f5f5f5 !important;
 html.theme-white [class~="bg-[#111]"] { background-color: #eee !important; }
 html.theme-white [class~="bg-[#000]"] { background-color: #e8e8e8 !important; }
 html.theme-white [class~="hover:bg-[#111]"]:hover { background-color: #e8e8e8 !important; }
+/* Translucent row highlight (particle shapes sit behind these rows) */
+html.theme-white [class~="hover:bg-white/[0.035]"]:hover { background-color: rgb(0 0 0 / 0.05) !important; }
 
 /* Works image containers keep dark backgrounds */
 html.theme-white .works-grid [class*="bg-[#000]"] { background-color: #000 !important; }
@@ -177,9 +179,20 @@ html.theme-white [class~="text-[#999]"] { color: #555 !important; }
 html.theme-white [class~="text-[#888]"] { color: #666 !important; }
 html.theme-white [class~="text-[#666]"] { color: #777 !important; }
 html.theme-white [class~="text-[#555]"] { color: #888 !important; }
+html.theme-white [class~="text-[#8a8a8a]"] { color: #666 !important; }
+html.theme-white [class~="text-[#777]"] { color: #777 !important; }
+html.theme-white [class~="text-[#a78bfa]"] { color: #6d28d9 !important; }
 html.theme-white [class~="text-[#444]"] { color: #999 !important; }
 html.theme-white [class~="text-[#333]"] { color: #aaa !important; }
 html.theme-white [class~="text-[#2a2a2a]"] { color: #bbb !important; }
+
+/* Cards that stay dark in the white theme (works grid, featured news) keep
+   light type, including their hover colour. */
+html.theme-white .works-grid [class~="text-white"],
+html.theme-white [class~="bg-[#0d0d0d]"] [class~="text-white"] { color: #ededed !important; }
+html.theme-white [class~="bg-[#0d0d0d]"] [class~="text-[#ccc]"] { color: #b5b5b5 !important; }
+html.theme-white .works-grid .group:hover [class~="group-hover:text-[#a78bfa]"] { color: #a78bfa !important; }
+html.theme-white .group:hover [class~="bg-[#0d0d0d]"] [class~="group-hover:text-[#8B5CF6]"] { color: #a78bfa !important; }
 
 /* Gradient overlays - keep dark on images */
 
@@ -188,13 +201,41 @@ html.theme-white ::-webkit-scrollbar-track { background: #f5f5f5; }
 html.theme-white ::-webkit-scrollbar-thumb { background: #ccc; }
 
 /* Canvas interactions more visible in white theme */
-html.theme-white canvas:not(.particle-hero):not(.particle-canvas) { opacity: 0.6; filter: invert(1) hue-rotate(180deg); }
+html.theme-white canvas:not(.particle-hero):not(.particle-canvas):not(.snow-canvas) { opacity: 0.6; filter: invert(1) hue-rotate(180deg); }
+
+/* ── Christmas theme: a deep winter night. It is a dark theme (the html
+   element also carries theme-black); only the dark surfaces turn navy. ── */
+html.theme-christmas body {
+  background-color: #070d1a !important;
+  background-image:
+    radial-gradient(120% 70% at 50% -12%, rgba(64, 98, 170, 0.2), transparent 62%),
+    radial-gradient(100% 55% at 50% 112%, rgba(40, 72, 128, 0.24), transparent 66%);
+  background-attachment: fixed;
+}
+html.theme-christmas nav { background-color: rgba(7, 13, 26, 0.82) !important; border-color: #16233b !important; }
+html.theme-christmas [class~="bg-[#0a0a0a]"] { background-color: #070d1a !important; }
+html.theme-christmas [class~="bg-[#0a0a0a]/80"] { background-color: rgb(7 13 26 / 0.8) !important; }
+html.theme-christmas [class~="bg-[#0a0a0a]/90"] { background-color: rgb(7 13 26 / 0.9) !important; }
+html.theme-christmas [class~="bg-[#0a0a0a]/95"] { background-color: rgb(7 13 26 / 0.95) !important; }
+html.theme-christmas [class~="bg-[#111]"] { background-color: #0c1628 !important; }
+html.theme-christmas [class~="bg-[#0d0d0d]"] { background-color: #0a1324 !important; }
+/* ...and a thumbnail that fades into such a card fades into the navy too */
+html.theme-christmas [class~="from-[#0d0d0d]"] { --tw-gradient-from: #0a1324 !important; }
+html.theme-christmas [class~="bg-[#1a1a1a]"] { background-color: #15233a !important; }
+html.theme-christmas [class~="border-[#1a1a1a]"] { border-color: #16233b !important; }
+html.theme-christmas [class~="border-[#2a2a2a]"] { border-color: #22324f !important; }
+/* Works images keep their black or dark mats */
+html.theme-christmas .works-grid [class*="bg-[#000]"] { background-color: #000 !important; }
+html.theme-christmas .works-grid [class*="bg-[#111]"] { background-color: #111 !important; }
+html.theme-christmas ::-webkit-scrollbar-track { background: #070d1a; }
+html.theme-christmas ::-webkit-scrollbar-thumb { background: #22324f; }
+
+/* Text the particles are currently drawing (e.g. the contact email) fades
+   out underneath so the two never fight; it stays in place for copy/click. */
+[data-pghost] { transition: color 0.6s ease !important; }
+:root [data-pghost="1"][data-pghost]:not(:focus-visible) { color: transparent !important; }
 
 /* About page photo area stays dark */
-html.theme-white .md\:w-\[42\%\] { background-color: #0a0a0a !important; }
-html.theme-white .md\:w-\[42\%\] [class*="from-[#0a0a0a]"] { --tw-gradient-from: #0a0a0a !important; }
-html.theme-white .md\:w-\[42\%\] [class*="to-\[#0a0a0a\]"] { --tw-gradient-to: #0a0a0a !important; }
-html.theme-white .md\:w-\[42\%\] [class*="text-white"] { color: #fff !important; }
 
 .theme-white {
   --bg: #f5f5f5;
@@ -227,3 +268,16 @@ html.theme-white .md\:w-\[42\%\] [class*="text-white"] { color: #fff !important;
   html { scroll-behavior: auto; }
   .animate-fadeInUp, .animate-fadeIn { animation-duration: 1ms !important; animation-delay: 0ms !important; }
 }
+
+/* Section label — readable size, moderate tracking */
+.about-label {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.8125rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #a78bfa;
+}
+html.theme-white .about-label { color: #6d28d9; }
+
+/* Korean text: break between words, not syllables */
+body { word-break: keep-all; overflow-wrap: anywhere; }

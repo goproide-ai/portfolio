@@ -3,6 +3,8 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Navigation from "@/components/Navigation";
 import { ThemeProvider } from "@/context/ThemeContext";
+import { ParticleProvider } from "@/components/particles/ParticleProvider";
+import SnowOverlay from "@/components/snow/SnowOverlay";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -17,7 +19,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Sungchan Ko | Industrial Designer & AI Design Researcher",
   description:
-    "Portfolio of Sungchan Ko - Industrial Designer, Assistant Professor at Seoul National University of Science and Technology. Former Samsung Electronics designer specializing in product design and AI-driven design processes.",
+    "Portfolio of Sungchan Ko - Industrial Designer, Professor at Seoul National University of Science and Technology. Former Samsung Electronics designer specializing in product design and AI-driven design processes.",
 };
 
 export default function RootLayout({
@@ -32,8 +34,11 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col bg-[#0a0a0a] text-[#ededed]">
         <ThemeProvider>
-          <Navigation />
-          <main className="flex-1" style={{ paddingTop: "4rem" }}>{children}</main>
+          <ParticleProvider>
+            <Navigation />
+            <main className="flex-1" style={{ paddingTop: "4rem" }}>{children}</main>
+            <SnowOverlay />
+          </ParticleProvider>
         </ThemeProvider>
       </body>
     </html>

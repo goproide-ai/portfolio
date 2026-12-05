@@ -40,7 +40,7 @@ function ChapterDivider({ label, title, r }: { label: string; title: string; r: 
       <div className="h-[30vh]" />
       <div className="mb-16" ref={r} data-anim="chapter">
         <div className="anim-divider-line w-full h-[1px] bg-[#1a1a1a] mb-16" />
-        <p className="font-mono text-[10px] tracking-[0.6em] text-[#38BDF8] uppercase mb-5 anim-fade-right">{label}</p>
+        <p className="font-mono text-xs tracking-[0.3em] text-[#38BDF8] uppercase mb-5 anim-fade-right">{label}</p>
         <h2 className="text-2xl md:text-3xl font-medium text-white mb-6 anim-title">{title}</h2>
         <div className="anim-line h-[1px] bg-gradient-to-r from-[#8B5CF6] via-[#38BDF8] to-transparent" />
       </div>
@@ -61,7 +61,7 @@ export default function Lectures() {
   const r = useReveal();
 
   return (
-    <div className="relative min-h-screen bg-[#0a0a0a]">
+    <div className="relative min-h-screen bg-[#0a0a0a] overflow-x-clip">
       {/* CSS for animations */}
       <style jsx global>{`
         /* Base hidden state */
@@ -204,7 +204,7 @@ export default function Lectures() {
 
         {/* ─── Header ─── */}
         <div className="mb-40" ref={r} data-anim="blur">
-          <p className="font-mono text-[10px] tracking-[0.5em] text-[#8B5CF6] uppercase mb-4">
+          <p className="font-mono text-xs tracking-[0.3em] text-[#8B5CF6] uppercase mb-4">
             Lecture Material
           </p>
           <h1 className="text-3xl md:text-5xl font-medium tracking-tight mb-4">
@@ -214,7 +214,7 @@ export default function Lectures() {
           <div className="flex items-center gap-4 mt-8">
             <div>
               <p className="text-sm text-[#ccc] font-medium">Sungchan Ko</p>
-              <p className="text-[11px] text-[#555]">Assistant Professor, Seoul National University of Science and Technology</p>
+              <p className="text-[13px] text-[#8a8a8a]">Professor, Seoul National University of Science and Technology</p>
             </div>
           </div>
         </div>
@@ -247,7 +247,7 @@ export default function Lectures() {
             </div>
           </div>
 
-          <div ref={r} data-anim="stagger" className="text-xs text-[#666] leading-8 border-l-2 border-[#8B5CF6]/30 pl-5">
+          <div ref={r} data-anim="stagger" className="text-xs text-[#999] leading-8 border-l-2 border-[#8B5CF6]/30 pl-5">
             <p>2025 대한민국디자인전람회 대통령상 (Grand Prize)</p>
             <p>2025 Red Dot Design Award, Winner</p>
             <p>2026 Asia Design Prize, Winner</p>
@@ -378,19 +378,19 @@ export default function Lectures() {
           <div className="grid grid-cols-2 gap-5 mb-6" ref={r} data-anim="stagger">
             <div className="rounded-lg overflow-hidden border border-[#1a1a1a]">
               <Image src={`${P}/image87.jpeg`} alt="Studio shot - woman wearing device" width={600} height={400} className="w-full h-auto" />
-              <p className="bg-[#111] px-3 py-2 font-mono text-[8px] text-[#666]">Studio Photography</p>
+              <p className="bg-[#111] px-3 py-2 font-mono text-[11px] text-[#999]">Studio Photography</p>
             </div>
             <div className="rounded-lg overflow-hidden border border-[#1a1a1a]">
               <Image src={`${P}/image88.jpeg`} alt="AI generated - man wearing devices" width={600} height={400} className="w-full h-auto" />
-              <p className="bg-[#111] px-3 py-2 font-mono text-[8px] text-[#8B5CF6]">AI-Generated</p>
+              <p className="bg-[#111] px-3 py-2 font-mono text-[11px] text-[#8B5CF6]">AI-Generated</p>
             </div>
             <div className="rounded-lg overflow-hidden border border-[#1a1a1a]">
               <Image src={`${P}/image89.jpeg`} alt="Mockup photo - man wearing device at table" width={600} height={400} className="w-full h-auto" />
-              <p className="bg-[#111] px-3 py-2 font-mono text-[8px] text-[#666]">Mockup Photo</p>
+              <p className="bg-[#111] px-3 py-2 font-mono text-[11px] text-[#999]">Mockup Photo</p>
             </div>
             <div className="rounded-lg overflow-hidden border border-[#1a1a1a]">
               <Image src={`${P}/image90.jpeg`} alt="AI generated model shot" width={600} height={400} className="w-full h-auto" />
-              <p className="bg-[#111] px-3 py-2 font-mono text-[8px] text-[#8B5CF6]">AI-Generated</p>
+              <p className="bg-[#111] px-3 py-2 font-mono text-[11px] text-[#8B5CF6]">AI-Generated</p>
             </div>
           </div>
 
@@ -415,21 +415,21 @@ export default function Lectures() {
             <div className="rounded-lg overflow-hidden border border-[#1a1a1a]">
               <Image src={`${S}/slide17.png`} alt="Mockup photo - before AI" width={1920} height={1080} className="w-full h-auto" />
             </div>
-            <p className="font-mono text-[9px] text-[#555] mt-2 text-center">Mockup Photo</p>
+            <p className="font-mono text-[11px] text-[#8a8a8a] mt-2 text-center">Mockup Photo</p>
           </div>
 
           <div className="mb-3" ref={r} data-anim="fade-up">
             <div className="rounded-lg overflow-hidden border border-[#1a1a1a]">
               <Image src={`${S}/slide18.png`} alt="Mockup with material text annotations" width={1920} height={1080} className="w-full h-auto" />
             </div>
-            <p className="font-mono text-[9px] text-[#555] mt-2 text-center">Text annotation for AI prompt</p>
+            <p className="font-mono text-[11px] text-[#8a8a8a] mt-2 text-center">Text annotation for AI prompt</p>
           </div>
 
           <div className="mb-12" ref={r} data-anim="fade-up">
             <div className="rounded-lg overflow-hidden border border-[#1a1a1a]">
               <Image src={`${S}/slide19.png`} alt="AI generated with material specifications" width={1920} height={1080} className="w-full h-auto" />
             </div>
-            <p className="font-mono text-[9px] text-[#8B5CF6] mt-2 text-center">AI-Generated Result</p>
+            <p className="font-mono text-[11px] text-[#8B5CF6] mt-2 text-center">AI-Generated Result</p>
           </div>
 
           <div ref={r} data-anim="slide-right">
@@ -482,8 +482,8 @@ export default function Lectures() {
 
         {/* ─── Footer ─── */}
         <div className="text-center py-20 border-t border-[#1a1a1a]" ref={r} data-anim="blur">
-          <p className="font-mono text-[10px] tracking-[0.3em] text-[#555] uppercase mb-4">End of Lecture</p>
-          <p className="text-sm text-[#666]">sungchan@seoultech.ac.kr</p>
+          <p className="font-mono text-xs tracking-[0.3em] text-[#8a8a8a] uppercase mb-4">End of Lecture</p>
+          <p className="text-sm text-[#999]">sungchan@seoultech.ac.kr</p>
         </div>
       </div>
     </div>
