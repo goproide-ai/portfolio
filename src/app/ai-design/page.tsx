@@ -1,6 +1,40 @@
 import Image from "next/image";
 import ParticleField from "@/components/ParticleField";
 
+type RecentLecture = {
+  date: string;
+  title: string;
+  desc: string;
+  img?: string;
+  pos?: string;
+  unoptimized?: boolean;
+  poster?: { kicker: string; headline: string; footer: string };
+};
+
+const recentLectures: RecentLecture[] = [
+  {
+    date: "2026.12.02 – 04",
+    title: "제70회 한국포장학회 추계학술대회 기조강연",
+    desc: "대회 주제: 디지털 전환 시대의 패키징 혁신 — AI, 지속가능 패키징과 순환경제 · 제주",
+    poster: {
+      kicker: "2026 제70회 한국포장학회 추계학술대회 및 정기총회",
+      headline: "디지털 전환 시대의\n패키징 혁신 : AI,\n지속가능 패키징과 순환경제",
+      footer: "Packaging Innovation in the Era of Digital Transformation\n2026. 12. 02 – 12. 04 · 제주",
+    },
+  },
+  {
+    date: "2026.12.01",
+    title: "Kia Design AI Forum — Design Beyond AI",
+    desc: "주제: AI Design Workflow: Process and Cases · 기아디자인센터",
+    img: "/pptx/lecture_kia.webp",
+    pos: "object-top",
+  },
+  { date: "2026", title: "Future Design Forum", desc: "주제: MZ디자이너, AI를 이렇게 활용한다", img: "/pptx/lecture_fdf.jpg", unoptimized: true },
+  { date: "2026.06.19", title: "한국감성과학회 춘계학술대회 기조강연", desc: "주제: AI 시대의 감성 디렉팅", img: "/pptx/lecture_koses.jpg", unoptimized: true },
+  { date: "2026.04.01", title: "15회 부산관광 미래포럼", desc: "부산관광공사", img: "/pptx/lecture_busan.jpg", pos: "object-top" },
+  { date: "2026.03.20", title: "Asia Design Prize 시상식 특별 강연", desc: "조선팰리스 강남", img: "/pptx/lecture_asia.jpg" },
+];
+
 export default function AIDesign() {
   return (
     <div className="relative min-h-screen overflow-hidden">
@@ -55,6 +89,7 @@ export default function AIDesign() {
             </h2>
             <div className="space-y-px">
               {[
+                { year: "2026", title: "기아 디자인 AI 포럼 ‘Design Beyond AI’ — AI Design Workflow: Process and Cases" },
                 { year: "2026", title: "유엔환경계획(UNEP) 강연" },
                 { year: "2026", title: "한국포장학회 추계국제학술대회 기조 강연" },
                 { year: "2026", title: "한국감성과학회 춘계국제학술대회 기조 강연" },
@@ -88,69 +123,37 @@ export default function AIDesign() {
             <h2 className="font-mono text-xs tracking-[0.3em] text-[#38BDF8] uppercase mb-8 gradient-border-b pb-2">
               Recent Lectures
             </h2>
-            <div className="grid md:grid-cols-2 gap-6">
-              <div className="group relative overflow-hidden border border-[#1a1a1a] hover:border-[#8B5CF6]/40 transition-colors">
-                <div className="relative aspect-[3/4] w-full">
-                  <Image
-                    src="/pptx/lecture_fdf.jpg"
-                    alt="Future Design Forum 2026"
-                    fill
-                    unoptimized
-                    className="object-cover object-center transition-transform duration-500 group-hover:scale-105"
-                  />
+            <div className="grid sm:grid-cols-2 gap-6">
+              {recentLectures.map((l) => (
+                <div key={l.title} className="group relative overflow-hidden border border-[#1a1a1a] hover:border-[#8B5CF6]/40 transition-colors">
+                  <div className="relative aspect-[3/4] w-full overflow-hidden">
+                    {l.img ? (
+                      <Image
+                        src={l.img}
+                        alt={l.title}
+                        fill
+                        unoptimized={l.unoptimized}
+                        sizes="(max-width: 640px) 100vw, 50vw"
+                        className={`object-cover ${l.pos ?? "object-center"} transition-transform duration-500 group-hover:scale-105`}
+                      />
+                    ) : (
+                      <div
+                        className="absolute inset-0 flex flex-col justify-between p-6 md:p-8"
+                        style={{ background: "linear-gradient(160deg,#f3f8ff 0%,#dbe9fb 55%,#b9d4f3 100%)" }}
+                      >
+                        <p className="text-[13px] md:text-sm font-medium text-[#1d4f91]">{l.poster?.kicker}</p>
+                        <p className="text-2xl md:text-3xl font-bold leading-snug text-[#0b2a55] whitespace-pre-line">{l.poster?.headline}</p>
+                        <p className="text-[13px] md:text-sm text-[#1d4f91] leading-6 whitespace-pre-line">{l.poster?.footer}</p>
+                      </div>
+                    )}
+                  </div>
+                  <div className="p-5">
+                    <p className="font-mono text-[13px] text-[#a78bfa] mb-2">{l.date}</p>
+                    <h3 className="text-base md:text-lg text-white leading-7 mb-1">{l.title}</h3>
+                    <p className="text-[15px] text-[#ccc] leading-7">{l.desc}</p>
+                  </div>
                 </div>
-                <div className="p-5">
-                  <p className="font-mono text-[11px] text-[#8B5CF6] mb-2">2026</p>
-                  <h3 className="text-sm text-white leading-6 mb-1">Future Design Forum</h3>
-                  <p className="text-xs text-[#999] leading-6">주제: MZ디자이너, AI를 이렇게 활용한다</p>
-                </div>
-              </div>
-              <div className="group relative overflow-hidden border border-[#1a1a1a] hover:border-[#8B5CF6]/40 transition-colors">
-                <div className="relative aspect-[3/4] w-full">
-                  <Image
-                    src="/pptx/lecture_koses.jpg"
-                    alt="한국감성과학회 춘계학술대회 기조강연"
-                    fill
-                    unoptimized
-                    className="object-cover object-center transition-transform duration-500 group-hover:scale-105"
-                  />
-                </div>
-                <div className="p-5">
-                  <p className="font-mono text-[11px] text-[#8B5CF6] mb-2">2026.06.19</p>
-                  <h3 className="text-sm text-white leading-6 mb-1">한국감성과학회 춘계학술대회 기조강연</h3>
-                  <p className="text-xs text-[#999] leading-6">주제: AI 시대의 감성 디렉팅</p>
-                </div>
-              </div>
-              <div className="group relative overflow-hidden border border-[#1a1a1a] hover:border-[#8B5CF6]/40 transition-colors">
-                <div className="relative aspect-[3/4] w-full">
-                  <Image
-                    src="/pptx/lecture_busan.jpg"
-                    alt="부산관광 미래포럼"
-                    fill
-                    className="object-cover object-top transition-transform duration-500 group-hover:scale-105"
-                  />
-                </div>
-                <div className="p-5">
-                  <p className="font-mono text-[11px] text-[#8B5CF6] mb-2">2026.04.01</p>
-                  <h3 className="text-sm text-white leading-6 mb-1">15회 부산관광 미래포럼</h3>
-                  <p className="text-xs text-[#999] leading-6">부산관광공사</p>
-                </div>
-              </div>
-              <div className="group relative overflow-hidden border border-[#1a1a1a] hover:border-[#8B5CF6]/40 transition-colors">
-                <div className="relative aspect-[3/4] w-full">
-                  <Image
-                    src="/pptx/lecture_asia.jpg"
-                    alt="Asia Design Prize 강연"
-                    fill
-                    className="object-cover object-center transition-transform duration-500 group-hover:scale-105"
-                  />
-                </div>
-                <div className="p-5">
-                  <p className="font-mono text-[11px] text-[#8B5CF6] mb-2">2026.03.20</p>
-                  <h3 className="text-sm text-white leading-6 mb-1">Asia Design Prize 시상식 특별 강연</h3>
-                  <p className="text-xs text-[#999] leading-6">조선팰리스 강남</p>
-                </div>
-              </div>
+              ))}
             </div>
           </section>
 

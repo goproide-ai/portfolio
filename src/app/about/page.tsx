@@ -203,6 +203,7 @@ export default function About() {
           <Section label="Professional Service" ko="강연 · 발표">
             <Rows
               items={[
+                { year: "2026", title: "기아 디자인 AI 포럼 ‘Design Beyond AI’ 강연" },
                 { year: "2026", title: "유엔환경계획(UNEP) 강연" },
                 { year: "2026–2025", title: "산업통상부 Future Design Forum 강연" },
                 { year: "2026–2025", title: "서울대, KAIST, 홍익대, 국민대, 건국대, 한예종 등 AI 강연" },
