@@ -219,6 +219,8 @@ html.theme-christmas [class~="bg-[#0a0a0a]/90"] { background-color: rgb(7 13 26 
 html.theme-christmas [class~="bg-[#0a0a0a]/95"] { background-color: rgb(7 13 26 / 0.95) !important; }
 html.theme-christmas [class~="bg-[#111]"] { background-color: #0c1628 !important; }
 html.theme-christmas [class~="bg-[#0d0d0d]"] { background-color: #0a1324 !important; }
+/* ...and a thumbnail that fades into such a card fades into the navy too */
+html.theme-christmas [class~="from-[#0d0d0d]"] { --tw-gradient-from: #0a1324 !important; }
 html.theme-christmas [class~="bg-[#1a1a1a]"] { background-color: #15233a !important; }
 html.theme-christmas [class~="border-[#1a1a1a]"] { border-color: #16233b !important; }
 html.theme-christmas [class~="border-[#2a2a2a]"] { border-color: #22324f !important; }

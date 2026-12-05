@@ -368,8 +368,10 @@ void main() {
   float rad = uSize * (0.55 + aSeed.y * 0.9) * mix(0.75 + 0.5 * depth, 1.15, rev) * (1.0 + 0.45 * warm);
   rad *= mix(uFreeSize, 1.0, rev);
   // loose particles riding an orbit ring (brightness above the cloud range)
-  // are drawn a little larger and brighter, so the rings read as clean lines
-  float ringK = (1.0 - rev) * smoothstep(1.02, 1.4, bri);
+  // are drawn a little larger and brighter, so the rings read as clean lines.
+  // Only fully loose ones: a glowing shape that is partly revealed (a city
+  // pulse, a hovered word) also runs above 1 and must not swell with it.
+  float ringK = (1.0 - smoothstep(0.0, 0.05, rev)) * smoothstep(1.02, 1.4, bri);
   rad *= 1.0 + 0.45 * ringK;
 
   // Sparkle: part of the particles are star glints that twinkle each at its
@@ -396,13 +398,18 @@ void main() {
       if (c.w <= 0.0) continue;
       float rc = length(pos - c.xy);
       float q = (rc - c.z * 420.0) / 70.0;
-      lit = max(lit, exp(-q * q) * exp(-c.z * 0.8));
+      // stage.ts drops a click once it is CLICK_LIFE (2.2 s) old: be dark by then
+      float life = 1.0 - smoothstep(1.5, 2.15, c.z);
+      lit = max(lit, exp(-q * q) * exp(-c.z * 0.8) * life);
     }
     float glint = max(pk, clamp(lit, 0.0, 1.0));
     // glints: a dim spark most of the time, a bright four-point star at the peak
     // orbs: larger, softer and slowly breathing
     twk = mix(0.55 + 0.45 * tw, 0.1 + 0.9 * glint, star);
     rad *= mix(1.0 + 2.4 * uSparkle, (0.6 + 0.75 * glint) * 3.4, star);
+    // star glints take their orientation from vRot alone, not from their
+    // motion (a scroll would otherwise swing all their rays at once)
+    if (star > 0.5) dir = vec2(1.0, 0.0);
   }
   float len = min(sp * uStreak, 96.0) * (1.0 - star);
   float halfLen = len * 0.5;
@@ -426,6 +433,9 @@ void main() {
   vec3 lit = mix(base, vec3(1.0), clamp(0.3 + 0.4 * bri, 0.0, 0.92));
   vec3 col = mix(base * (0.5 + 0.5 * depth) * (0.8 + 0.45 * cloud), lit, rev);
   col = mix(col, vec3(1.0), clamp(scan * 0.6, 0.0, 0.7));
+  // orbs of light keep their own tint, lifted towards white (shaded by depth
+  // and density like ordinary motes, butter and coral turned a dusty brown)
+  if (uSparkle > 0.0) col = mix(col, mix(base, vec3(1.0), 0.2), (1.0 - star) * (1.0 - rev) * uSparkle);
   float a = mix(uFreeAlpha * (0.3 + 0.7 * depth) * (0.18 + 1.05 * cloud), uShapeAlpha * (0.45 + 0.55 * min(bri, 1.6)), rev);
   a *= (1.0 + scan) * (1.0 + 0.6 * ringK);
   a *= clamp((rad * 2.0) / (rad * 2.0 + len * 0.55), 0.22, 1.0);
@@ -449,10 +459,11 @@ void main() {
     a *= 1.0 + 1.6 * warm;
   }
   if (uSparkle > 0.0) {
-    // glints run white-hot at the core on dark sections; orbs stay faint
-    // (on a light page an orb of light can only tint it: fainter still)
-    float orbA = mix(1.0, uLight > 0.5 ? 0.16 : 0.3, uSparkle);
-    a *= mix(orbA, 2.6, star) * twk;
+    // glints run white-hot at the core on dark sections; orbs are fewer and
+    // soft (on a light page an orb of light can only tint it: fainter still)
+    float orbA = mix(1.0, uLight > 0.5 ? 0.16 : 0.5, uSparkle);
+    float keepOrb = step(fract(aSeed.x * 13.1 + aSeed.y * 5.9), 0.45);
+    a *= mix(orbA * mix(1.0, keepOrb, uSparkle), 2.6, star) * twk;
     if (uLight < 0.5) col = mix(col, vec3(1.0), 0.35 * star * twk);
   }
   // A sparser field of loose particles (snow) keeps the shapes whole: a
@@ -491,7 +502,8 @@ void main() {
     float ry = exp(-abs(q.x) * 9.0) * pow(max(0.0, 1.0 - abs(q.y) / 3.4), 2.0);
     float a = clamp(core + 0.75 * max(rx, ry) + 0.18 * exp(-r2 * 0.45), 0.0, 1.0) * vA;
     if (a < 0.002) discard;
-    o = vec4(mix(vColor, vec3(1.0), core * 0.5) * a, a);
+    vec3 c = mix(vColor, vec3(1.0), core * 0.5) * a;
+    o = vec4(c, max(a, max(c.r, max(c.g, c.b))));
     return;
   }
   float dx = max(abs(vLocal.x) - vHalfLen, 0.0);
@@ -501,6 +513,9 @@ void main() {
   alpha *= mix(0.12, 1.0, t);
   alpha *= vA;
   if (alpha < 0.002) discard;
-  o = vec4(vColor * alpha, alpha);
+  // Bright tints run a little above 1: raise alpha with them so the
+  // premultiplied output stays valid (rgb <= a); on black it looks the same.
+  vec3 c = vColor * alpha;
+  o = vec4(c, max(alpha, max(c.r, max(c.g, c.b))));
 }
 `;

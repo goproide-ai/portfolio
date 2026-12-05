@@ -409,7 +409,7 @@ export class NetLayer {
     const tris = this.tris;
     for (const b of segs) b.length = 0;
     for (const b of tris) b.length = 0;
-    const Dc = magnet ? ringR * 2.1 : Math.min(280, Math.max(160, w * 0.2));
+    const Dc = magnet ? ringR * (reduced ? 1.75 : 2.1) : Math.min(280, Math.max(160, w * 0.2));
 
     // links (and the faint facets between three linked nodes)
     let triCount = 0;
@@ -454,7 +454,8 @@ export class NetLayer {
     }
     // The cursor reaches out to the nodes around it. In magnet mode the
     // tethers start at the outer orbit ring, not at the cursor, so nothing
-    // crosses the rings.
+    // crosses the rings (there are no rings with reduced motion: the tethers
+    // start at the cursor then).
     if (on > 0.02) {
       for (let i = 0; i < N; i++) {
         const n = nodes[i];
@@ -465,7 +466,7 @@ export class NetLayer {
         let x0 = mx;
         let y0 = my;
         let al = (1 - d / Dc) * 0.5 * on * fade * inkK * (0.5 + 0.5 * n.z);
-        if (magnet) {
+        if (magnet && !reduced) {
           const r0 = ringR * 1.04;
           if (d < r0 + 12) continue;
           x0 = mx + (dx / d) * r0;

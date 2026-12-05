@@ -262,6 +262,8 @@ const SNOW_PACKED = packPalette(SNOW_PALETTE);
 
 /** Particle counts per quality tier (multiples of the texture width). */
 const TIERS = [12288, 20480, 32768, 49152, 73728, 98304, 131072];
+/** seconds a click wave runs (the glint light in DRAW_VS fades out just before) */
+const CLICK_LIFE = 2.2;
 
 function clamp(v: number, a: number, b: number) {
   return v < a ? a : v > b ? b : v;
@@ -360,6 +362,8 @@ export class ParticleStage {
   private rawMouse = { x: -9999, y: -9999, t: 0, inside: false };
   private lastMouse = { x: 0, y: 0 };
   private roadLast = { x: 0, y: 0, ok: false };
+  /** the pointer came back (or a new touch landed) since the last frame */
+  private reentry = false;
   private scanU: [number, number, number, number] = [0, 1, 0, 0];
   private scrollY = 0;
   private lastScroll = 0;
@@ -503,6 +507,7 @@ export class ParticleStage {
     this.rawMouse.x = x;
     this.rawMouse.y = y;
     this.rawMouse.t = now;
+    if (!this.rawMouse.inside) this.reentry = true;
     this.rawMouse.inside = true;
     this.mouse.touch = touch;
     if (!this.mouse.moved) {
@@ -564,8 +569,12 @@ export class ParticleStage {
       this.start();
     }) as EventListener);
     this.on(document, "visibilitychange", (() => {
-      if (document.hidden) this.stop();
-      else this.start();
+      if (document.hidden) {
+        // a hidden page has no pointer: when it shows again the pointer
+        // starts afresh where it is (not from where it was minutes ago)
+        this.rawMouse.inside = false;
+        this.stop();
+      } else this.start();
     }) as EventListener);
     if (document.fonts?.ready)
       document.fonts.ready
@@ -695,6 +704,9 @@ export class ParticleStage {
     for (let c = 0; c < 4; c++) this.clicks[c * 4 + 3] = Math.min(this.clicks[c * 4 + 3], cs);
     this.inkOverride = null;
     this.lightNow = this.wantLight();
+    // a theme fade still running when the page changes ends here: the new
+    // page starts in the final state, at full alpha
+    this.snowNow = this.snowy;
     this.modeFade = 1;
     this.text.schedule(this.t + 0.25);
     this.attachFrame();
@@ -961,17 +973,22 @@ export class ParticleStage {
     const py = m.y;
     let snapped = false;
     if (m.moved) {
-      if (m.on < 0.02) {
+      if (m.on < 0.02 || this.reentry) {
         // The pointer comes back after leaving (or a new touch lands): start
-        // where it is instead of sweeping across from where it was last.
+        // where it is instead of sweeping across from where it was last, and
+        // open no road across the gap.
         snapped = true;
         m.x = raw.x;
         m.y = raw.y;
+        m.vx = 0;
+        m.vy = 0;
+        this.roadLast.ok = false;
       } else {
         m.x += (raw.x - m.x) * k;
         m.y += (raw.y - m.y) * k;
       }
     }
+    this.reentry = false;
     const ivx = snapped ? 0 : (m.x - px) / dt;
     const ivy = snapped ? 0 : (m.y - py) / dt;
     m.vx += (clamp(ivx, -4000, 4000) - m.vx) * Math.min(1, dt * 12);
@@ -1042,8 +1059,11 @@ export class ParticleStage {
 
     // ---- light/ink mode changes fade through transparent
     const inkFade = cfg.inkFade && !this.reduced ? 1 / cfg.inkFade : 0;
-    if (this.wantLight() !== this.lightNow || this.snowy !== this.snowNow) {
-      const fadeK = this.snowy !== this.snowNow ? 2.5 : inkFade || 6;
+    // snow only shows behind the page: front-layer pages follow the theme at once
+    if (cfg.layer === "front") this.snowNow = this.snowy;
+    const snowSwitch = this.snowy !== this.snowNow;
+    if (this.wantLight() !== this.lightNow || snowSwitch) {
+      const fadeK = snowSwitch ? 2.5 : inkFade || 6;
       this.modeFade = Math.max(0, this.modeFade - dt * fadeK);
       if (this.modeFade === 0) {
         this.lightNow = this.wantLight();
@@ -1064,7 +1084,7 @@ export class ParticleStage {
     for (let c = 0; c < 4; c++) {
       this.clickAge[c] += dt;
       this.clicks[c * 4 + 2] = this.clickAge[c];
-      if (this.clickAge[c] > 2.2) this.clicks[c * 4 + 3] = 0;
+      if (this.clickAge[c] > CLICK_LIFE) this.clicks[c * 4 + 3] = 0;
     }
 
     // Flash: rises instantly, holds, then fades.
@@ -1264,8 +1284,9 @@ export class ParticleStage {
       const dx = m.x - last.x;
       const dy = m.y - last.y;
       const len = Math.hypot(dx, dy);
-      // (a pointer that comes back is snapped, not swept, so a segment is
-      // always a path the pointer took; this only guards against hitches)
+      // (a pointer that comes back, after leaving the window or a hidden
+      // tab, is snapped and skips a segment, so a segment is always a path
+      // the pointer took; this only guards against hitches)
       if (len < R * 2.5) {
         const rr = R * 0.95;
         const n = Math.max(1, Math.ceil(len / (rr * 0.16)));
