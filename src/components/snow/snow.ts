@@ -113,36 +113,22 @@ function makeNoise(seed: number) {
 }
 
 /**
- * Angle of repose: wherever neighbouring columns differ by more than
- * `slope`, part of the difference slides down. Volume is kept; alternating
- * the sweep direction keeps the slide from drifting one way.
+ * Angle of repose: wherever neighbouring columns (of a..b) differ by more
+ * than `slope`, part of the difference slides down. Volume is kept;
+ * alternating the sweep direction keeps the slide from drifting one way.
  */
-function relax(h: Float32Array, n: number, slope: number, k: number, backwards: boolean) {
-  if (backwards) {
-    for (let i = n - 2; i >= 0; i--) {
-      const d = h[i] - h[i + 1];
-      if (d > slope) {
-        const m = (d - slope) * k;
-        h[i] -= m;
-        h[i + 1] += m;
-      } else if (d < -slope) {
-        const m = (-d - slope) * k;
-        h[i] += m;
-        h[i + 1] -= m;
-      }
-    }
-  } else {
-    for (let i = 0; i < n - 1; i++) {
-      const d = h[i] - h[i + 1];
-      if (d > slope) {
-        const m = (d - slope) * k;
-        h[i] -= m;
-        h[i + 1] += m;
-      } else if (d < -slope) {
-        const m = (-d - slope) * k;
-        h[i] += m;
-        h[i + 1] -= m;
-      }
+function relax(h: Float32Array, a: number, b: number, slope: number, k: number, backwards: boolean) {
+  for (let j = a; j < b; j++) {
+    const i = backwards ? a + b - 1 - j : j;
+    const d = h[i] - h[i + 1];
+    if (d > slope) {
+      const m = (d - slope) * k;
+      h[i] -= m;
+      h[i + 1] += m;
+    } else if (d < -slope) {
+      const m = (-d - slope) * k;
+      h[i] += m;
+      h[i + 1] -= m;
     }
   }
 }
@@ -422,6 +408,8 @@ interface Cap {
   key: number;
   /** first and last column of each stretch that holds snow */
   runs: Int32Array;
+  /** how far below the surface line each column's stretch sits */
+  base: Float32Array;
 }
 
 interface Surface {
@@ -474,17 +462,30 @@ interface Candidate {
   el: Element;
   left: number;
   top: number;
-  w: number;
+  right: number;
+  bottom: number;
   d: number;
 }
 
 interface LineBox {
   top: number;
   bottom: number;
-  left: number;
-  right: number;
-  /** left/right pairs of the spaces between words on this line */
-  gaps: number[];
+  /** largest font size on the line */
+  fs: number;
+  /** the ink of each glyph on the line: left, right, top (viewport) */
+  ink: number[];
+}
+
+/** Where snow can sit on one line of a heading, relative to its element. */
+interface TextLine {
+  fs: number;
+  /** stretches of glyphs that top out together: left, right, top */
+  segs: number[];
+}
+
+interface TextMemo {
+  sig: string;
+  lines: TextLine[];
 }
 
 export interface SnowStats {
@@ -565,6 +566,12 @@ export class SnowScene {
   private surfaces: Surface[] = [];
   private caps = new WeakMap<Element, Cap[]>();
   private floatMemo = new WeakMap<Element, boolean>();
+  private clipMemo = new WeakMap<Element, Element | null>();
+  private measurer: CanvasRenderingContext2D | null = null;
+  private textMemo = new WeakMap<Element, TextMemo>();
+  private readonly glyphMemo = new Map<string, number[]>();
+  private readonly segBuf: number[] = [];
+  private readonly boxSeg = [0, 0, 0];
   private readonly onScreen: Surface[] = [];
   private onCount = 0;
   private readonly capGrads = new Map<number, CanvasGradient>();
@@ -683,6 +690,8 @@ export class SnowScene {
   /** The page under the snow changed: measure the new one (the drift stays). */
   routeChanged() {
     this.floatMemo = new WeakMap();
+    this.clipMemo = new WeakMap();
+    this.textMemo = new WeakMap();
     this.scrollJump = true;
     if (!this.live) return;
     const now = performance.now();
@@ -802,6 +811,7 @@ export class SnowScene {
     document.addEventListener("visibilitychange", this.onVisibility, o);
     document.addEventListener("selectionchange", this.onSelection, o);
     document.documentElement.addEventListener("pointerleave", this.onLeave, o);
+    document.fonts?.addEventListener("loadingdone", this.onFonts);
     if (typeof ResizeObserver !== "undefined") {
       this.ro = new ResizeObserver(this.onBodyResize);
       this.ro.observe(document.body);
@@ -819,6 +829,7 @@ export class SnowScene {
     document.removeEventListener("visibilitychange", this.onVisibility);
     document.removeEventListener("selectionchange", this.onSelection);
     document.documentElement.removeEventListener("pointerleave", this.onLeave);
+    document.fonts?.removeEventListener("loadingdone", this.onFonts);
     this.ro?.disconnect();
     this.ro = null;
     this.ptr.present = false;
@@ -915,6 +926,13 @@ export class SnowScene {
       this.buildStatic();
       this.drawStatic();
     }
+  };
+
+  /** A web font arrived: glyphs measured with its fallback are off. */
+  private onFonts = () => {
+    this.glyphMemo.clear();
+    this.textMemo = new WeakMap();
+    this.onBodyResize();
   };
 
   private onBodyResize = () => {
@@ -1107,16 +1125,43 @@ export class SnowScene {
       if (r.width < 48 || r.height < 4 || r.right < 0 || r.left > W) continue;
       const d = r.bottom < 0 ? -r.bottom : r.top > H ? r.top - H : 0;
       if (d > H) continue;
-      cands.push({ el, left: r.left, top: r.top, w: r.width, d });
+      cands.push({ el, left: r.left, top: r.top, right: r.right, bottom: r.bottom, d });
     }
     cands.sort((a, b) => a.d - b.d);
     const out: Surface[] = [];
     const boxH = this.mobile ? 9 : 12;
+    const clips = new Map<Element, DOMRect>();
     for (let i = 0; i < cands.length && out.length < MAX_SURFACES; i++) {
       const c = cands[i];
       if (!isVisible(c.el) || this.floating(c.el)) continue;
-      if (c.el.matches(TEXT_SELECTOR)) this.textSurfaces(c.el, out, sx, sy);
-      else this.addSurface(c.el, 0, c.left + sx, c.top + sy, c.w, boxH, null, 0, out);
+      // inside something that clips (a card, a carousel) only the part
+      // that shows counts; an edge cut off above sits on the clip's edge
+      const clipEl = this.clipper(c.el);
+      let clip: DOMRect | undefined;
+      if (clipEl) {
+        clip = clips.get(clipEl);
+        if (!clip) {
+          clip = clipEl.getBoundingClientRect();
+          clips.set(clipEl, clip);
+        }
+      }
+      if (c.el.matches(TEXT_SELECTOR)) {
+        this.textSurfaces(c, out, sx, sy, clip);
+        continue;
+      }
+      let top = c.top;
+      let left = c.left;
+      let right = c.right;
+      if (clip) {
+        if (c.bottom <= clip.top || top >= clip.bottom) continue;
+        top = Math.max(top, clip.top);
+        left = Math.max(left, clip.left);
+        right = Math.min(right, clip.right);
+      }
+      if (right - left < 48) continue;
+      const seg = this.boxSeg;
+      seg[1] = right - left;
+      this.addSurface(c.el, 0, left + sx, top + sy, right - left, boxH, seg, 0, out);
     }
     this.surfaces = out;
   }
@@ -1132,32 +1177,108 @@ export class SnowScene {
     return v;
   }
 
-  /** One cap per line of text, sitting on the tops of the capitals. */
-  private textSurfaces(el: Element, out: Surface[], sx: number, sy: number) {
-    const fs = parseFloat(getComputedStyle(el).fontSize) || 16;
-    const n = this.lineBoxes(el);
-    const maxH = clamp(0.32 * fs, 4, 14);
-    const inset = fs * 0.03;
-    for (let i = 0; i < n && out.length < MAX_SURFACES; i++) {
-      const b = this.lineBuf[i];
-      const left = b.left + inset;
-      const w = b.right - inset - left;
-      if (w < 20 || b.bottom < -this.h || b.top > this.h * 2) continue;
-      // the snow breaks over the spaces between words
-      const gaps = b.gaps;
-      let key = 0;
-      for (let g = 0; g < gaps.length; g++) {
-        gaps[g] -= left;
-        key += Math.round(gaps[g]) * (g + 1);
+  /** The nearest ancestor that clips what overflows it, if any. */
+  private clipper(el: Element): Element | null {
+    const known = this.clipMemo.get(el);
+    if (known !== undefined) return known;
+    const parent = el.parentElement;
+    let v: Element | null = null;
+    if (parent && parent !== document.body && parent !== document.documentElement) {
+      const cs = getComputedStyle(parent);
+      v = cs.overflowX !== "visible" || cs.overflowY !== "visible" ? parent : this.clipper(parent);
+    }
+    this.clipMemo.set(el, v);
+    return v;
+  }
+
+  /**
+   * One cap per line of text, sitting on the tops of its glyphs. Measuring
+   * glyph by glyph is not cheap, so the result is kept per element,
+   * relative to its box, until the box or the text changes.
+   */
+  private textSurfaces(c: Candidate, out: Surface[], sx: number, sy: number, clip?: DOMRect) {
+    const el = c.el;
+    const sig = `${Math.round(c.right - c.left)}|${Math.round(c.bottom - c.top)}|${el.textContent}`;
+    let memo = this.textMemo.get(el);
+    if (!memo || memo.sig !== sig) {
+      memo = { sig, lines: this.measureLines(el, c.left, c.top) };
+      this.textMemo.set(el, memo);
+    }
+    const segs = this.segBuf;
+    for (let i = 0; i < memo.lines.length && out.length < MAX_SURFACES; i++) {
+      const line = memo.lines[i];
+      const src = line.segs;
+      // back into the viewport, trimmed to whatever clips the heading
+      segs.length = 0;
+      let top = Infinity;
+      for (let g = 0; g < src.length; g += 3) {
+        let x0 = src[g] + c.left;
+        let x1 = src[g + 1] + c.left;
+        const y = src[g + 2] + c.top;
+        if (clip) {
+          if (y < clip.top || y > clip.bottom) continue;
+          x0 = Math.max(x0, clip.left);
+          x1 = Math.min(x1, clip.right);
+        }
+        if (x1 - x0 < 6) continue;
+        segs.push(x0, x1, y);
+        if (y < top) top = y;
       }
-      this.addSurface(el, i, left + sx, b.top + 0.16 * fs + sy, w, maxH, gaps.length ? gaps : null, key, out);
+      if (!segs.length || top < -this.h || top > this.h * 2) continue;
+      const left = segs[0];
+      const w = segs[segs.length - 2] - left;
+      if (w < 12) continue;
+      let key = 0;
+      for (let g = 0; g < segs.length; g += 3) {
+        segs[g] -= left;
+        segs[g + 1] -= left;
+        segs[g + 2] -= top;
+        key = (key * 31 + Math.round(segs[g]) * 7 + Math.round(segs[g + 1]) * 13 + Math.round(segs[g + 2] * 4)) | 0;
+      }
+      this.addSurface(el, i, left + sx, top + sy, w, clamp(0.32 * line.fs, 4, 14), segs, key, out);
     }
   }
 
   /**
-   * Merge the text boxes of an element into line boxes, and note where the
-   * spaces between words fall on each line.
+   * The lines of a heading as stretches of glyphs that top out together
+   * (capitals, ascenders, x-height letters and Hangul all top out at
+   * different heights) and are not broken by a space, relative to the
+   * element's box at x0, y0.
    */
+  private measureLines(el: Element, x0: number, y0: number): TextLine[] {
+    const n = this.lineBoxes(el);
+    const out: TextLine[] = [];
+    for (let i = 0; i < n; i++) {
+      const L = this.lineBuf[i];
+      const g = L.ink;
+      if (!g.length) continue;
+      const fs = L.fs;
+      const tol = Math.max(1, 0.035 * fs);
+      // wider than the space between two letters, narrower than a word space
+      const join = 0.24 * fs;
+      const segs: number[] = [];
+      let a = g[0];
+      let b = g[1];
+      let t = g[2];
+      for (let j = 3; j <= g.length; j += 3) {
+        if (j < g.length && g[j] > a && g[j] - b < join && Math.abs(g[j + 2] - t) <= tol) {
+          b = Math.max(b, g[j + 1]);
+          t = Math.min(t, g[j + 2]);
+          continue;
+        }
+        segs.push(a - x0, b - x0, t - y0);
+        if (j < g.length) {
+          a = g[j];
+          b = g[j + 1];
+          t = g[j + 2];
+        }
+      }
+      out.push({ fs, segs });
+    }
+    return out;
+  }
+
+  /** Every glyph of an element with its ink box, sorted into lines. */
   private lineBoxes(el: Element) {
     const lines = this.lineBuf;
     const range = this.range;
@@ -1165,43 +1286,71 @@ export class SnowScene {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const text = node.nodeValue;
-      if (!text) continue;
-      range.selectNodeContents(node);
-      if (!text.trim()) {
-        // a space of its own between two inline elements
-        this.addGaps(range.getClientRects(), n);
-        continue;
-      }
-      const rects = range.getClientRects();
-      for (let j = 0; j < rects.length; j++) {
-        const r = rects[j];
-        if (r.width < 1 || r.height < 1) continue;
-        const k = this.lineOf(r.top, r.bottom, n);
-        if (k >= 0) {
+      if (!text || !text.trim()) continue;
+      const cs = getComputedStyle(node.parentElement ?? el);
+      if (cs.visibility === "hidden") continue;
+      const fs = parseFloat(cs.fontSize) || 16;
+      const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const tt = cs.textTransform;
+      for (let i = 0; i < text.length; ) {
+        const cp = text.codePointAt(i) ?? 32;
+        const at = i;
+        i += cp > 0xffff ? 2 : 1;
+        if (cp <= 32 || cp === 0xa0 || cp === 0x3000 || (cp >= 0x2000 && cp <= 0x200f)) continue;
+        range.setStart(node, at);
+        range.setEnd(node, i);
+        const r = range.getBoundingClientRect();
+        if (r.width < 0.5 || r.height < 1) continue;
+        let ch = text.slice(at, i);
+        if (tt === "uppercase") ch = ch.toUpperCase();
+        else if (tt === "lowercase") ch = ch.toLowerCase();
+        const m = this.glyph(font, ch, fs);
+        // a mark with no ink to speak of holds no snow
+        if (m[0] + m[1] < 1 || m[2] <= 0) continue;
+        let k = this.lineOf(r.top, r.bottom, n);
+        if (k < 0) {
+          if (!lines[n]) lines[n] = { top: 0, bottom: 0, fs: 0, ink: [] };
+          k = n++;
           const L = lines[k];
-          L.left = Math.min(L.left, r.left);
-          L.right = Math.max(L.right, r.right);
-          L.top = Math.min(L.top, r.top);
-          L.bottom = Math.max(L.bottom, r.bottom);
-        } else {
-          if (!lines[n]) lines[n] = { top: 0, bottom: 0, left: 0, right: 0, gaps: [] };
-          const L = lines[n++];
           L.top = r.top;
           L.bottom = r.bottom;
-          L.left = r.left;
-          L.right = r.right;
-          L.gaps.length = 0;
+          L.fs = fs;
+          L.ink.length = 0;
+        } else {
+          const L = lines[k];
+          L.top = Math.min(L.top, r.top);
+          L.bottom = Math.max(L.bottom, r.bottom);
+          L.fs = Math.max(L.fs, fs);
         }
-      }
-      const ws = /\s+/g;
-      for (let m = ws.exec(text); m; m = ws.exec(text)) {
-        if (m.index === 0 || m.index + m[0].length >= text.length) continue;
-        range.setStart(node, m.index);
-        range.setEnd(node, m.index + m[0].length);
-        this.addGaps(range.getClientRects(), n);
+        lines[k].ink.push(r.left - m[0], r.left + m[1], r.top + m[3] - m[2]);
       }
     }
     return n;
+  }
+
+  /**
+   * Ink extents of one glyph: left and right of its origin, its ascent and
+   * the font's ascent (the top of the text box). Without these metrics the
+   * glyph is taken to fill its box and top out at 0.16 em.
+   */
+  private glyph(font: string, ch: string, fs: number) {
+    const key = font + "\u0001" + ch;
+    let m = this.glyphMemo.get(key);
+    if (m) return m;
+    const mc = this.measurer ?? (this.measurer = document.createElement("canvas").getContext("2d"));
+    if (mc) {
+      mc.font = font;
+      const t = mc.measureText(ch);
+      m =
+        t.fontBoundingBoxAscent > 0
+          ? [t.actualBoundingBoxLeft, t.actualBoundingBoxRight, t.actualBoundingBoxAscent, t.fontBoundingBoxAscent]
+          : [0, t.width, 0.72 * fs, 0.88 * fs];
+    } else {
+      m = [0, 0.6 * fs, 0.72 * fs, 0.88 * fs];
+    }
+    if (this.glyphMemo.size > 4000) this.glyphMemo.clear();
+    this.glyphMemo.set(key, m);
+    return m;
   }
 
   /** the line box (of the first n) that a box at top..bottom sits on, or -1 */
@@ -1214,15 +1363,6 @@ export class SnowScene {
     return -1;
   }
 
-  private addGaps(rects: DOMRectList, n: number) {
-    for (let j = 0; j < rects.length; j++) {
-      const r = rects[j];
-      if (r.width < 2) continue;
-      const k = this.lineOf(r.top, r.bottom, n);
-      if (k >= 0) this.lineBuf[k].gaps.push(r.left, r.right);
-    }
-  }
-
   private addSurface(
     el: Element,
     line: number,
@@ -1230,7 +1370,7 @@ export class SnowScene {
     y: number,
     w: number,
     maxH: number,
-    gaps: number[] | null,
+    segs: number[],
     key: number,
     out: Surface[]
   ) {
@@ -1241,58 +1381,60 @@ export class SnowScene {
     }
     let cap = list[line];
     if (!cap || Math.abs(cap.w - w) > 1.5 || Math.abs(cap.maxH - maxH) > 0.25 || cap.key !== key) {
-      cap = list[line] = this.makeCap(w, maxH, gaps, key, cap);
+      cap = list[line] = this.makeCap(w, maxH, segs, key, cap);
     }
     out.push({ el, cap, x, y, w, sx: 0, sy: 0 });
   }
 
-  private makeCap(w: number, maxH: number, gaps: number[] | null, key: number, old?: Cap): Cap {
+  /**
+   * A cap over stretches (left, right, depth below the surface line) of a
+   * surface w wide. Snow rounds off over the last bit of each stretch, like
+   * a pillow, instead of thinning to nothing, and a narrow stretch holds
+   * less of it; between stretches there is none.
+   */
+  private makeCap(w: number, maxH: number, segs: number[], key: number, old?: Cap): Cap {
     const n = Math.max(3, Math.round(w / CAP_COL) + 1);
     const h = new Float32Array(n);
     const lim = new Float32Array(n);
+    const base = new Float32Array(n);
     const sp = w / (n - 1);
-    // rounded ends: a quarter circle over the last stretch before each end
-    // of the surface and each gap between words
-    const end = Math.min(maxH * 1.5, w * 0.3);
     const seed = Math.random() * 200;
-    for (let i = 0; i < n; i++) {
-      const x = i * sp;
-      let d = Math.min(x, w - x);
-      if (gaps) {
-        for (let g = 0; g < gaps.length; g += 2) {
-          const a = gaps[g];
-          const b = gaps[g + 1];
-          if (x >= a && x <= b) {
-            d = 0;
-            break;
-          }
-          d = Math.min(d, x < a ? a - x : x - b);
-        }
-      }
-      const e = d >= end ? 1 : Math.sqrt(Math.max(0, 1 - (1 - d / end) ** 2));
-      // soft lumps rather than a level slab
-      const lump = 0.55 * this.noise(seed + x / 26) + 0.45 * this.noise(seed * 1.7 + x / 9);
-      lim[i] = maxH * e * (0.8 + 0.2 * lump);
-    }
-    // stretches with snow on them, drawn one by one
     const runs: number[] = [];
-    for (let i = 0; i < n; i++) {
-      if (lim[i] <= 0.05) continue;
-      const a = i;
-      while (i + 1 < n && lim[i + 1] > 0.05) i++;
-      runs.push(a, i);
+    let last = -1;
+    for (let g = 0; g < segs.length; g += 3) {
+      const x0 = segs[g];
+      const x1 = segs[g + 1];
+      const a = Math.max(last + 1, Math.ceil(x0 / sp - 0.001));
+      const b = Math.min(n - 1, Math.floor(x1 / sp + 0.001));
+      // too narrow to hold a pillow (an i, a thin stroke)
+      if (b - a < 2) continue;
+      const sw = x1 - x0;
+      const top = Math.min(maxH, 0.4 * sw);
+      const end = Math.min(maxH * 1.1, sw * 0.3);
+      for (let i = a; i <= b; i++) {
+        const x = i * sp;
+        const d = Math.max(0, Math.min(x - x0, x1 - x));
+        const e = d >= end ? 1 : 0.35 + 0.65 * Math.sqrt(Math.max(0, 1 - (1 - d / end) ** 2));
+        // soft lumps and a slight crown rather than a level slab
+        const lump = 0.6 * this.noise(seed + x / 34) + 0.4 * this.noise(seed * 1.7 + x / 11);
+        const crown = 0.9 + 0.1 * Math.sin((Math.PI * (i - a)) / (b - a));
+        lim[i] = top * e * (0.74 + 0.26 * lump) * crown;
+        base[i] = segs[g + 2];
+      }
+      runs.push(a, b);
+      last = b;
     }
     if (old && old.n > 1) {
       for (let i = 0; i < n; i++) {
         const u = (i / (n - 1)) * (old.n - 1);
         const j = Math.min(old.n - 2, Math.floor(u));
         const v = old.h[j] + (old.h[j + 1] - old.h[j]) * (u - j);
-        h[i] = Math.min(v, lim[i] * 1.25);
+        h[i] = Math.min(v, SnowScene.capTop(lim[i]));
       }
     } else if (this.reduced) {
       for (let i = 0; i < n; i++) h[i] = lim[i] * 0.6;
     }
-    return { h, lim, n, w, maxH, peak: 0, key, runs: Int32Array.from(runs) };
+    return { h, lim, n, w, maxH, peak: 0, key, runs: Int32Array.from(runs), base };
   }
 
   /** Viewport placement of every cap for this frame's scroll offset. */
@@ -1478,7 +1620,7 @@ export class SnowScene {
       const lx = x - s.sx;
       // between words it falls straight through
       if (this.capSample(s.cap.lim, s.cap, lx) < 0.5) continue;
-      const top = s.sy - this.capAt(s.cap, lx);
+      const top = s.sy + this.baseAt(s.cap, lx) - this.capAt(s.cap, lx);
       if (y0 < top && y1 >= top) {
         this.capAdd(s.cap, lx, 0.35 * r);
         return true;
@@ -1599,7 +1741,7 @@ export class SnowScene {
         h[i] = v - (v - tg) * 0.02 * dt;
       }
     }
-    relax(h, n, 2.2, 0.25, this.flip);
+    relax(h, 0, n - 1, 2.2, 0.25, this.flip);
     const top = this.hMax * 1.1;
     let peak = 0;
     let sum = 0;
@@ -1629,7 +1771,9 @@ export class SnowScene {
           h[i] = v + dt * (L / 36) * (1 - q * q) * (0.4 + Math.random() * 1.2);
         }
       }
-      relax(h, n, 1.3, 0.3, this.flip);
+      // snow never slides across a gap between words
+      const runs = cap.runs;
+      for (let r = 0; r < runs.length; r += 2) relax(h, runs[r], runs[r + 1], 1.3, 0.3, this.flip);
       let peak = 0;
       for (let i = 0; i < n; i++) {
         const m = SnowScene.capTop(lim[i]);
@@ -1660,7 +1804,7 @@ export class SnowScene {
       const per = vol / count;
       for (let j = 0; j < count; j++) {
         const lx = Math.random() * s.w;
-        this.emit(P_CLUMP, s.sx + lx, s.sy - this.capAt(cap, lx) - 1, rand(-40, 40), rand(-90, 30), rand(1.3, 2.8), rand(2.5, 3.5), per, 1);
+        this.emit(P_CLUMP, s.sx + lx, s.sy + this.baseAt(cap, lx) - this.capAt(cap, lx) - 1, rand(-40, 40), rand(-90, 30), rand(1.3, 2.8), rand(2.5, 3.5), per, 1);
       }
     }
   }
@@ -1760,7 +1904,9 @@ export class SnowScene {
   private hitDrift(b: Ball) {
     const top = this.h - this.driftAt(b.x);
     if (b.y + b.r * 0.55 < top) return false;
-    if (b.r >= 9 && b.x > b.r && b.x < this.w - b.r) {
+    // a big ball that comes down more or less straight stays where it
+    // lands (the start of a snowman); one thrown hard sideways bursts
+    if (b.r >= 9 && Math.abs(b.vx) < 450 && b.x > b.r && b.x < this.w - b.r) {
       this.newSnowman(b, top);
     } else {
       this.splat(b.x, top, b.r, 0, -1, b.vx, b.vy);
@@ -1785,7 +1931,7 @@ export class SnowScene {
       const s = this.onScreen[k];
       if (b.x < s.sx - b.r * 0.3 || b.x > s.sx + s.w + b.r * 0.3) continue;
       const lx = clamp(b.x - s.sx, 0, s.w);
-      const top = s.sy - this.capAt(s.cap, lx);
+      const top = s.sy + this.baseAt(s.cap, lx) - this.capAt(s.cap, lx);
       if (prevBottom <= top + 1 && bottom >= top) {
         this.splat(b.x, top, b.r * 0.8, 0, -1, b.vx, b.vy);
         this.capMound(s.cap, s.w, lx, b.r * 0.45, b.r * 1.6);
@@ -2021,6 +2167,11 @@ export class SnowScene {
 
   private capAt(cap: Cap, lx: number) {
     return this.capSample(cap.h, cap, lx);
+  }
+
+  /** how far below the surface line the stretch under lx sits */
+  private baseAt(cap: Cap, lx: number) {
+    return cap.base[clamp(Math.round((lx / cap.w) * (cap.n - 1)), 0, cap.n - 1)];
   }
 
   private capSample(a: Float32Array, cap: Cap, lx: number) {
@@ -2345,12 +2496,11 @@ export class SnowScene {
   /**
    * Caps are drawn in their own coordinates (origin at the left end of the
    * line the snow sits on), one stretch at a time: the columns rise from the
-   * base with rounded ends and droop a pixel over each end.
+   * base and each end bulges a little past the edge it sits on.
    */
   private drawCaps() {
     const ctx = this.ctx;
     const d = this.dpr;
-    const ov = 1.5;
     for (let k = 0; k < this.onCount; k++) {
       const s = this.onScreen[k];
       const cap = s.cap;
@@ -2359,12 +2509,14 @@ export class SnowScene {
       const n = cap.n;
       const sp = s.w / (n - 1);
       const runs = cap.runs;
+      const ov = Math.min(2.5, 0.1 + cap.peak * 0.2);
       const fill = this.capGradient(cap.maxH);
       const rim = Math.min(1, cap.peak / 4);
-      ctx.setTransform(d, 0, 0, d, s.sx * d, s.sy * d);
       for (let r = 0; r < runs.length; r += 2) {
-        const a = Math.max(0, runs[r] - 1);
-        const b = Math.min(n - 1, runs[r + 1] + 1);
+        const a = runs[r];
+        const b = runs[r + 1];
+        if (h[a] + h[b] + h[(a + b) >> 1] < 0.6) continue;
+        ctx.setTransform(d, 0, 0, d, s.sx * d, (s.sy + cap.base[a]) * d);
         this.capPath(h, a, b, sp, ov, true);
         ctx.globalAlpha = 1;
         ctx.fillStyle = fill;
@@ -2379,23 +2531,27 @@ export class SnowScene {
         ctx.strokeStyle = CAP_EDGE;
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(a * sp - ov + 1, 0.9);
-        ctx.lineTo(b * sp + ov - 1, 0.9);
+        ctx.moveTo(a * sp, 0.9);
+        ctx.lineTo(b * sp, 0.9);
         ctx.stroke();
       }
     }
     ctx.setTransform(d, 0, 0, d, 0, 0);
   }
 
-  /** The outline of cap columns a..b: closed down to the base, or just the top. */
+  /**
+   * The outline of cap columns a..b: closed down to the base, or just the
+   * top. Closed, each end swells out by ov a third of the way up and tucks
+   * back in at the base, the way a pillow of snow sits on a ledge.
+   */
   private capPath(h: Float32Array, a: number, b: number, sp: number, ov: number, closed: boolean) {
     const ctx = this.ctx;
     ctx.beginPath();
     let px = a * sp;
     let py = -h[a];
     if (closed) {
-      ctx.moveTo(px - ov, 0.9);
-      ctx.quadraticCurveTo(px - ov, py, px, py);
+      ctx.moveTo(px + 0.3, 0.9);
+      ctx.bezierCurveTo(px - ov * 1.4, 0.9 + (py - 0.9) * 0.3, px - ov * 1.1, py, px, py);
     } else {
       ctx.moveTo(px, py);
     }
@@ -2408,7 +2564,7 @@ export class SnowScene {
     }
     ctx.lineTo(px, py);
     if (closed) {
-      ctx.quadraticCurveTo(px + ov, py, px + ov, 0.9);
+      ctx.bezierCurveTo(px + ov * 1.1, py, px + ov * 1.4, 0.9 + (py - 0.9) * 0.3, px - 0.3, 0.9);
       ctx.closePath();
     }
   }
