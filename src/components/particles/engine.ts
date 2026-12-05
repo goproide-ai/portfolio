@@ -41,6 +41,8 @@ export interface SimUniforms {
   orbit: [number, number, number, number];
   /** pointer parting of shape particles: strength in scene A, B; radius (px) in scene A, B */
   part: [number, number, number, number];
+  /** where the parting centres: the pointer itself, not the eased `mouse` */
+  partAt: [number, number];
   teleport: boolean;
 }
 
@@ -359,6 +361,7 @@ export class GLParticles {
     gl.uniform1f(L("uClump"), u.clump);
     gl.uniform4f(L("uOrbit"), u.orbit[0], u.orbit[1], u.orbit[2], u.orbit[3]);
     gl.uniform4f(L("uPart"), u.part[0], u.part[1], u.part[2], u.part[3]);
+    gl.uniform2f(L("uPartAt"), u.partAt[0], u.partAt[1]);
     gl.uniform1f(L("uTeleport"), u.teleport ? 1 : 0);
 
     gl.activeTexture(gl.TEXTURE0);

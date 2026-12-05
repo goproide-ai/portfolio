@@ -119,6 +119,7 @@ uniform float uMouseK;             // scales the pointer forces
 uniform float uClump;              // 0 evenly spread dust .. 1 nebula banks and lanes
 uniform vec4 uOrbit;               // orbit rings: share of particles that join, clearing, glow, -
 uniform vec4 uPart;                // pointer parting: strength in scene A, B; radius (px) in scene A, B
+uniform vec2 uPartAt;              // the pointer itself (uMouse is the eased copy the lens follows)
 uniform float uTeleport;           // reduced motion: snap to targets
 
 ${NOISE}
@@ -231,29 +232,39 @@ void main() {
   // give way in a soft vortex (a radial push with a swirl, fading out
   // smoothly at the radius) and spring back once it has gone. The push grows
   // with the spring that holds them, so the opening keeps its size however
-  // firmly the lens has gathered the shape, and it levels off near the
-  // pointer, so particles there are moved aside rather than flung (a
-  // shorter wake that closes sooner). No clean circle: each particle
-  // gives way a little more or less than its neighbours (a sandy edge), the
-  // outline drifts in two slow lobes (angles by multiple-angle formulas, no
-  // atan: undefined at the pointer itself), and behind a moving pointer the
-  // push eases so the path closes in its wake.
+  // firmly the lens has gathered the shape. The particles need a moment to
+  // give way, so a quick sweep must not find the letters still standing
+  // where the pointer is: the parting centres on the pointer itself (the
+  // eased uMouse trails a fast sweep by tens of px), a little ahead of it
+  // along its motion, and a faster pointer pushes harder (a resting one
+  // keeps the same opening). No clean circle: each particle gives way a
+  // little more or less than its neighbours (a sandy edge), the outline
+  // drifts in two slow lobes (angles by multiple-angle formulas, no atan:
+  // undefined at the centre itself), and behind a moving pointer the push
+  // eases so the path closes in its wake. A click flash assembles the shape
+  // whole: the path stays shut while it lasts.
   float calm = 0.0;
   if (has && part.x > 0.0) {
-    float u = max(1.0 - rm / max(part.y, 1.0), 0.0);
+    float msp = length(uMouseVel);
+    // its centre runs 25 ms ahead of the pointer (at most half the radius)
+    vec2 dq = p - uPartAt - uMouseVel * (0.025 * min(1.0, 0.5 * part.y / max(msp * 0.025, 1.0)));
+    float rq = length(dq) + 0.001;
+    vec2 nq = dq / rq;
+    vec2 tq = vec2(-nq.y, nq.x);
+    float u = max(1.0 - rq / max(part.y, 1.0), 0.0);
     calm = min(u * 2.5, 1.0) * uMouseOn * min(part.x, 1.0);
-    float c3 = nd.x * (4.0 * nd.x * nd.x - 3.0);
-    float s3 = nd.y * (3.0 - 4.0 * nd.y * nd.y);
-    float c2 = nd.x * nd.x - nd.y * nd.y;
-    float s2 = 2.0 * nd.x * nd.y;
+    float c3 = nq.x * (4.0 * nq.x * nq.x - 3.0);
+    float s3 = nq.y * (3.0 - 4.0 * nq.y * nq.y);
+    float c2 = nq.x * nq.x - nq.y * nq.y;
+    float s2 = 2.0 * nq.x * nq.y;
     float a1 = uTime * 0.9;
     float a2 = 1.7 - uTime * 0.6;
     float lobe = 1.0 + 0.21 * (s3 * cos(a1) + c3 * sin(a1)) + 0.14 * (s2 * cos(a2) + c2 * sin(a2));
     float give = 0.5 + fract(aSeed.z * 9.7 + aSeed.w * 4.3);
-    float msp = length(uMouseVel);
-    float behind = clamp(-dot(nd, uMouseVel) / max(msp, 1.0), 0.0, 1.0) * min(msp / 400.0, 1.0);
-    float push = min(u * u, 0.36) * 1.05 * part.y * part.x * (18.0 + 78.0 * w) * w * uMouseOn;
-    acc += (nd + tg * 0.5) * push * lobe * give * (1.0 - 0.7 * behind);
+    float behind = clamp(-dot(nq, uMouseVel) / max(msp, 1.0), 0.0, 1.0) * min(msp / 400.0, 1.0);
+    float push = u * u * 1.05 * part.y * part.x * (18.0 + 78.0 * w) * w * uMouseOn;
+    push *= (1.0 + 0.3 * min(msp / 1200.0, 1.0)) * (1.0 - flash);
+    acc += (nq + tq * 0.5) * push * lobe * give * (1.0 - 0.7 * behind);
   }
 
   // Excited groups shimmer.
@@ -271,7 +282,9 @@ void main() {
     acc += nd * uOrbit.y * clear * uMouseK;
     acc += uMouseVel * fall * 1.2 * (1.0 - w) * (1.0 - min(orbit * 4.0, 1.0)) * uMouseK;
   } else {
-    acc += uMouseVel * fall * 2.6 * (1.0 - 0.6 * w) * uMouseK;
+    // (shape particles that a pointer parts answer to the parting alone:
+    // dragged along as well, they would pile up ahead of a quick sweep)
+    acc += uMouseVel * fall * 2.6 * (1.0 - 0.6 * w) * uMouseK * (has && part.x > 0.0 ? 1.0 - w : 1.0);
   }
 
   for (int k = 0; k < 4; k++) {
@@ -323,6 +336,10 @@ void main() {
   float rev = mix(aInfo.x, w, rs);
   cloud = mix(cloud, uOrbit.z, clamp(onRing * 1.6, 0.0, 1.0));
   float shapeB = has ? T.a * (1.0 + 1.3 * glow) : 0.0;
+  // Particles a pointer is parting dim and keep more of their tint (as the
+  // first hero's did): the ones it crowds into a ring around a resting
+  // pointer would otherwise add up to a hard, bright band.
+  shapeB *= 1.0 - 0.5 * calm;
   float bri = mix(aInfo.y, mix(cloud, shapeB, clamp(w * 1.6, 0.0, 1.0)), rs);
   vPosVel = vec4(p, v);
   vInfo = vec4(rev, bri, visVel);

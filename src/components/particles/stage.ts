@@ -1183,6 +1183,9 @@ export class ParticleStage {
       clump: clamp(this.opt("clump"), 0, 1),
       orbit,
       part: [qa[0] * partOn, qb[0] * partOn, qa[1], qb[1]],
+      // (the eased pointer trails a quick sweep by tens of px: a path must
+      // open where the pointer is)
+      partAt: [raw.x, raw.y],
       teleport: reduced,
       sweep: [sweepX, 70],
     });

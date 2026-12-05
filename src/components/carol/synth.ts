@@ -64,6 +64,13 @@ const RIT_END = 90;
 /** The final chord rings this long, then the loop breathes for AIR before it starts again. */
 const RING = 3;
 const AIR = 1.5;
+/**
+ * A music box tine struck again while it still rings is damped first: its
+ * release starts this long before the new strike and dies away with this
+ * time constant (see Arranger.finish()).
+ */
+const DAMP_EARLY = 0.007;
+const DAMP_TAU = 0.002;
 
 /** Open-chord voicings, low string to high, as MIDI notes (fret shapes alongside). */
 const VOICING: Record<string, number[]> = {
@@ -170,8 +177,10 @@ interface Ev {
   up?: boolean;
   /** bongo: the high drum */
   hi?: boolean;
-  /** box: time constant of the release after the written length */
+  /** box: time constant of the release, which starts when the written length is up (or at damp) */
   rel?: number;
+  /** box: seconds after the strike when the release starts, if that comes before the written length is up (see Arranger.finish()) */
+  damp?: number;
   /** strum/bass: the last chord, which rings on */
   long?: boolean;
   /** strum/bass: keeps its written length instead of ringing on to the next stroke */
@@ -388,16 +397,28 @@ class Arranger {
   finish(): Arrangement {
     const ev = this.events;
 
-    // Music box releases. The same tine struck again is damped at once, or
-    // the two copies of one sine would cancel each other out; a note before
-    // a breath rings on; everything else overlaps its neighbour a little.
+    // Music box releases. A tine that is struck again has to be silent by
+    // then. Every strike starts its partials at phase 0, so against the old
+    // ones they land in whatever phase the spacing happens to give, and two
+    // copies of one sine can cancel each other out for tens of milliseconds.
+    // Letting the old note fade only from the new strike on (over 35 ms)
+    // left it at three quarters of its level 10 ms in, and a quarter of the
+    // repeated notes lost 6-13 dB of their attack. So, like the damper of a
+    // real music box, the old note is damped DAMP_EARLY before the new
+    // strike, which finds it 30 dB down: the new note starts from silence,
+    // exactly as a fresh one does. (Starting the new partials in phase with
+    // the old ones was measured too: nothing cancels, but the two add up to
+    // 2-7 dB more than a fresh strike.) A note before a breath rings on;
+    // everything else overlaps its neighbour a little.
     for (const voice of ["lead", "harmony"] as const) {
       const line = ev.filter((e) => e.voice === voice).sort(byTime);
       line.forEach((e, i) => {
         if (e.rel !== undefined) return;
         const next = line[i + 1];
-        if (next && next.midi === e.midi) e.rel = 0.035;
-        else if (!next || next.t - (e.t + e.dur) > 0.2) e.rel = 0.5;
+        if (next && next.midi === e.midi) {
+          e.rel = DAMP_TAU;
+          e.damp = Math.min(e.dur, next.t - e.t - DAMP_EARLY);
+        } else if (!next || next.t - (e.t + e.dur) > 0.2) e.rel = 0.5;
         else e.rel = 0.2;
       });
     }
@@ -1104,7 +1125,7 @@ export class CarolEngine {
     const f = hz(e.midi);
     const tau0 = 1.45 * Math.pow(2, -(e.midi - 72) / 18);
     const level = LEVEL.box * e.vel;
-    const end = at + Math.max(e.dur, 0.03);
+    const end = at + Math.max(e.damp ?? e.dur, 0.03);
     const rel = e.rel ?? 0.2;
     // a tiny stereo spread by pitch, like the comb of a music box
     const out = panner(ctx, clamp((e.midi - 81) / 36, -0.22, 0.22));

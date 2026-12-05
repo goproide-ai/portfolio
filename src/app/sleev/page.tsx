@@ -1,10 +1,32 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import SleevParticles from "@/components/particles/scenes/SleevParticles";
+import SleevGlow from "@/components/SleevGlow";
+import { useSleevMusic } from "@/components/sleevMusic";
+import { useParticleApi } from "@/components/particles/ParticleProvider";
 
 export default function SleevPage() {
   const frameRef = useRef<HTMLIFrameElement>(null);
+  useSleevMusic(frameRef);
+
+  // No particles on this page: its photographs make any of them read as dust.
+  // An empty field still has to be registered, or the stage would fill the
+  // ambient one behind the frame.
+  const particles = useParticleApi();
+  useEffect(
+    () =>
+      particles?.register({
+        key: "sleev",
+        layer: "back",
+        population: 0,
+        scenes: [],
+        wander: false,
+        clickFlash: false,
+        clickStrength: 0,
+      }),
+    [particles]
+  );
+
   useEffect(() => {
     // Override nav style for Sleev page — beige translucent
     const nav = document.querySelector("nav");
@@ -45,7 +67,7 @@ export default function SleevPage() {
 
   return (
     <div className="w-full" style={{ marginTop: "-64px" }}>
-      <SleevParticles frameRef={frameRef} />
+      <SleevGlow frameRef={frameRef} />
       <iframe
         ref={frameRef}
         src="/sleev/index.html"
