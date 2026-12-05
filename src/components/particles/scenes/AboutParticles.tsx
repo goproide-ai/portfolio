@@ -32,6 +32,8 @@ export default function AboutParticles() {
       lens: 210,
       memory: 1.3,
       wander: true,
+      // About is mostly copy: the section shapes stay half-formed in the
+      // nebula and sharpen under the lens, so they never out-shout the text.
       scenes: [
         {
           id: "portrait",
@@ -47,7 +49,7 @@ export default function AboutParticles() {
         },
         {
           id: "timeline",
-          reveal: 0.5,
+          reveal: 0.28,
           lens: 1,
           sigma: 3,
           sharpen: 1,
@@ -58,7 +60,7 @@ export default function AboutParticles() {
         },
         {
           id: "ces",
-          reveal: 0.46,
+          reveal: 0.26,
           lens: 1,
           sigma: 3,
           sharpen: 1,
@@ -74,7 +76,7 @@ export default function AboutParticles() {
         },
         {
           id: "patents",
-          reveal: 0.48,
+          reveal: 0.26,
           lens: 1,
           sigma: 3,
           sharpen: 1,
@@ -86,14 +88,12 @@ export default function AboutParticles() {
             return [
               maskPart(textMask(["11"], { x: b.x, y: b.y, w: half * 0.94, h: numH }, { weight: 800, max: 520 }), 1, 1, 0.28),
               maskPart(textMask(["14"], { x: b.x + half * 1.06, y: b.y, w: half * 0.94, h: numH }, { weight: 800, max: 520 }), 1, 2, 0.28),
-              maskPart(textMask(["PATENTS"], { x: b.x, y: b.y + numH, w: half * 0.94, h: b.h * 0.16 }, { family: MONO, weight: 600, max: 36 }), 1, 3, 0.05),
-              maskPart(textMask(["DESIGN RIGHTS"], { x: b.x + half * 1.06, y: b.y + numH, w: half * 0.94, h: b.h * 0.16 }, { family: MONO, weight: 600, max: 36 }), 1, 4, 0.05),
             ];
           },
         },
         {
           id: "trophy",
-          reveal: 0.55,
+          reveal: 0.32,
           lens: 1,
           sigma: 2,
           sharpen: 1,
@@ -101,7 +101,7 @@ export default function AboutParticles() {
         },
         {
           id: "mic",
-          reveal: 0.48,
+          reveal: 0.28,
           lens: 1,
           sigma: 2,
           sharpen: 1,
