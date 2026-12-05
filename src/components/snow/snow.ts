@@ -113,6 +113,19 @@ function makeNoise(seed: number) {
 }
 
 /**
+ * Loose snow settles: crests and dips between neighbouring columns (of
+ * a..b) soften a little each step, small ones fast, a wide groove slowly.
+ */
+function soften(h: Float32Array, a: number, b: number, k: number) {
+  let prev = h[a];
+  for (let i = a + 1; i < b; i++) {
+    const cur = h[i];
+    h[i] = cur + k * (prev + h[i + 1] - 2 * cur);
+    prev = cur;
+  }
+}
+
+/**
  * Angle of repose: wherever neighbouring columns (of a..b) differ by more
  * than `slope`, part of the difference slides down. Volume is kept;
  * alternating the sweep direction keeps the slide from drifting one way.
@@ -572,6 +585,9 @@ export class SnowScene {
   private readonly glyphMemo = new Map<string, number[]>();
   private readonly segBuf: number[] = [];
   private readonly boxSeg = [0, 0, 0];
+  private selLocked = false;
+  private selPrev = "";
+  private selPrevWebkit = "";
   private readonly onScreen: Surface[] = [];
   private onCount = 0;
   private readonly capGrads = new Map<number, CanvasGradient>();
@@ -769,6 +785,7 @@ export class SnowScene {
     this.snowmen = [];
     for (let i = 0; i < MAX_SPLATS; i++) this.splats[i].live = false;
     this.press.phase = 0;
+    this.lockSelection(false);
     this.sprayAcc = 0;
   }
 
@@ -833,6 +850,8 @@ export class SnowScene {
     this.ro?.disconnect();
     this.ro = null;
     this.ptr.present = false;
+    this.press.phase = 0;
+    this.lockSelection(false);
   }
 
   private interactive() {
@@ -890,6 +909,7 @@ export class SnowScene {
     if (pr.id !== e.pointerId) return;
     if (pr.phase === 2) this.release(e.timeStamp, false);
     pr.phase = 0;
+    this.lockSelection(false);
   };
 
   private onCancel = (e: PointerEvent) => {
@@ -907,12 +927,40 @@ export class SnowScene {
     this.ptr.present = false;
   };
 
-  /** Selecting text always wins over a snowball. */
+  /**
+   * Selecting text wins over a snowball that has not started yet. Once one
+   * is being gathered the press is a snowball: the flick must not drag a
+   * selection across the page, so any that slipped through is cleared.
+   */
   private onSelection = () => {
-    if (this.press.phase === 0) return;
+    const phase = this.press.phase;
+    if (phase === 0) return;
     const sel = window.getSelection();
-    if (sel && !sel.isCollapsed) this.endPress(false);
+    if (!sel || sel.isCollapsed) return;
+    if (phase === 1) this.press.phase = 0;
+    else sel.removeAllRanges();
   };
+
+  /**
+   * While a snowball is in hand the page does not select text (the only
+   * style the engine ever touches outside its canvas; put back on release).
+   */
+  private lockSelection(on: boolean) {
+    if (on === this.selLocked) return;
+    this.selLocked = on;
+    const st = document.documentElement.style;
+    if (on) {
+      this.selPrev = st.getPropertyValue("user-select");
+      this.selPrevWebkit = st.getPropertyValue("-webkit-user-select");
+      st.setProperty("user-select", "none");
+      st.setProperty("-webkit-user-select", "none");
+    } else {
+      if (this.selPrev) st.setProperty("user-select", this.selPrev);
+      else st.removeProperty("user-select");
+      if (this.selPrevWebkit) st.setProperty("-webkit-user-select", this.selPrevWebkit);
+      else st.removeProperty("-webkit-user-select");
+    }
+  }
 
   private onScroll = () => {
     if (this.reduced && this.live) this.scheduleStatic(-1);
@@ -973,6 +1021,7 @@ export class SnowScene {
       else this.puff(this.gather.x, this.gather.y, this.gather.r, 8);
     }
     pr.phase = 0;
+    this.lockSelection(false);
   }
 
   /* --------------------------------------------------------------- measure */
@@ -1507,6 +1556,7 @@ export class SnowScene {
       } else {
         const g = this.gather;
         pr.phase = 2;
+        this.lockSelection(true);
         g.x = p.present ? p.x : pr.x;
         g.y = p.present ? p.y : pr.y;
         g.r = 4;
@@ -1742,6 +1792,7 @@ export class SnowScene {
       }
     }
     relax(h, 0, n - 1, 2.2, 0.25, this.flip);
+    soften(h, 0, n - 1, Math.min(0.3, dt * 4));
     const top = this.hMax * 1.1;
     let peak = 0;
     let sum = 0;
@@ -1836,6 +1887,7 @@ export class SnowScene {
   private release(ts: number, drop: boolean) {
     const g = this.gather;
     this.press.phase = 0;
+    this.lockSelection(false);
     let vx = 0;
     let vy = 0;
     if (!drop) {
