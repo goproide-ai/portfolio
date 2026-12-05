@@ -52,6 +52,13 @@ export function stageBox(w: number, h: number, mobile: boolean, o: { top?: numbe
   return { x: left, y: top, w: w - left - side, h: h - top - bottom };
 }
 
+/** Viewport rect of an element's text itself (not its block box). */
+export function textRect(el: Element): DOMRect {
+  const r = document.createRange();
+  r.selectNodeContents(el);
+  return r.getBoundingClientRect();
+}
+
 /** Shrink a box to a given aspect ratio (w/h), centred. */
 export function aspectBox(b: Box, aspect: number): Box {
   if (b.w / b.h > aspect) {

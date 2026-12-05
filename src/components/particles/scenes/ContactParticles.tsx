@@ -65,6 +65,10 @@ export default function ContactParticles() {
           },
         },
       ],
+      onLost: () => {
+        ghosted = "0";
+        document.querySelectorAll<HTMLElement>("[data-pemail]").forEach((el) => (el.dataset.pghost = "0"));
+      },
       onFrame: (f) => {
         const m = f.mouse;
         const idleGather = m.present ? m.idle > 2.2 : f.t > 1.6;

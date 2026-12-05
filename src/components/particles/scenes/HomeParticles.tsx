@@ -16,15 +16,19 @@ interface Props {
   menuRef: RefObject<HTMLElement | null>;
   hoverRef: RefObject<number>;
   onReady: () => void;
+  onLost: () => void;
 }
 
-export default function HomeParticles({ nameRef, menuRef, hoverRef, onReady }: Props) {
+export default function HomeParticles({ nameRef, menuRef, hoverRef, onReady, onLost }: Props) {
   const api = useParticleApi();
 
   useEffect(() => {
     if (!api) return;
     const words = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>("[data-pword]") ?? []);
     let focus = -1;
+    // The blur that hides the name scales with its type size, so the small
+    // name on a phone stays legible while the lens is elsewhere.
+    let nameSigma = 15;
 
     return api.register({
       key: "home",
@@ -50,6 +54,7 @@ export default function HomeParticles({ nameRef, menuRef, hoverRef, onReady }: P
           sharpen: 1,
           parts: () => {
             const el = nameRef.current;
+            if (el) nameSigma = Math.min(15, (parseFloat(getComputedStyle(el).fontSize) || 136) * 0.11);
             const m = el && elementTextMask(el, "page", { pad: 12 });
             return m ? [maskPart(m, 2, 1, 0.42)] : [];
           },
@@ -86,7 +91,7 @@ export default function HomeParticles({ nameRef, menuRef, hoverRef, onReady }: P
         const inIndex = !!mr && mr.top < f.h * 0.62;
         f.setScene(inIndex ? 1 : 0);
         // Scrolling away blows the name apart before it regroups below.
-        f.params(0, { reveal: 0.62 * (1 - clamp01(f.scrollY / (f.h * 0.55))) });
+        f.params(0, { reveal: 0.62 * (1 - clamp01(f.scrollY / (f.h * 0.55))), sigma: nameSigma });
 
         const els = words();
         let active = hoverRef.current ?? -1;
@@ -110,8 +115,9 @@ export default function HomeParticles({ nameRef, menuRef, hoverRef, onReady }: P
         }
       },
       onReady,
+      onLost,
     });
-  }, [api, nameRef, menuRef, hoverRef, onReady]);
+  }, [api, nameRef, menuRef, hoverRef, onReady, onLost]);
 
   return null;
 }

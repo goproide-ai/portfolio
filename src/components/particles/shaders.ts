@@ -218,7 +218,10 @@ void main() {
     vec2 dc = p - c.xy;
     float rc = length(dc) + 0.001;
     float front = c.z * 980.0;
-    float ring = exp(-pow((rc - front) / 75.0, 2.0));
+    // Squares by multiplication: pow() with a negative base is undefined in
+    // GLSL ES (NaN on some GPUs, which would stick in the feedback buffers).
+    float q = (rc - front) / 75.0;
+    float ring = exp(-q * q);
     acc += (dc / rc) * ring * c.w * 15000.0 * exp(-c.z * 2.0);
   }
 
@@ -318,7 +321,8 @@ void main() {
   vec3 base = mix(cA, cB, smoothstep(0.25, 0.75, m));
   base = mix(base, cC, smoothstep(0.9, 1.0, m) * 0.75);
 
-  float scan = uScan.z > 0.0 ? exp(-pow((pos.x - uScan.x) / uScan.y, 2.0)) * uScan.z * rev : 0.0;
+  float sq = (pos.x - uScan.x) / uScan.y;
+  float scan = uScan.z > 0.0 ? exp(-sq * sq) * uScan.z * rev : 0.0;
   float cloud = clamp(bri, 0.0, 1.0);
   vec3 lit = mix(base, vec3(1.0), clamp(0.3 + 0.4 * bri, 0.0, 0.92));
   vec3 col = mix(base * (0.5 + 0.5 * depth) * (0.8 + 0.45 * cloud), lit, rev);

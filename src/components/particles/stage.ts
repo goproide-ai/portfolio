@@ -115,6 +115,8 @@ export interface PageConfig {
   intro?: () => { x0: number; x1: number; hold?: number } | null;
   onFrame?: (f: FrameCtl) => void;
   onReady?: () => void;
+  /** the GPU context was lost: show any text the particles were carrying */
+  onLost?: () => void;
 }
 
 const DEFAULTS: Required<
@@ -146,48 +148,55 @@ function clamp(v: number, a: number, b: number) {
 }
 
 class Mixer {
+  /** the scene particles come from and the one they head to */
   a = 0;
   b = 0;
+  /** share of the particles (by their seed threshold) that follow b */
   mix = 0;
-  busy = false;
+  /** +1 morphing towards b, -1 returning to a, 0 settled on a */
+  dir = 0;
   dur = 1.7;
   reset(i: number) {
     this.a = this.b = i;
     this.mix = 0;
-    this.busy = false;
+    this.dir = 0;
   }
   get target() {
-    return this.busy ? this.b : this.a;
+    return this.dir > 0 ? this.b : this.a;
   }
   request(i: number) {
-    if (!this.busy) {
-      if (i === this.a) return;
+    if (i === this.target) return;
+    if (this.dir === 0) {
       this.b = i;
       this.mix = 0;
-      this.busy = true;
+      this.dir = 1;
       return;
     }
-    if (i === this.b) return;
-    if (i === this.a) {
-      // Reverse the running morph.
-      this.a = this.b;
-      this.b = i;
-      this.mix = 1 - this.mix;
+    // Turning back: run the same morph the other way, so only the particles
+    // that already switched return (swapping the ends would re-deal them).
+    if (i === this.a || i === this.b) {
+      this.dir = i === this.b ? 1 : -1;
       return;
     }
+    // A third scene: continue from whichever side holds most particles.
     if (this.mix > 0.5) {
       this.a = this.b;
       this.mix = 0;
     }
     this.b = i;
+    this.dir = 1;
   }
   step(dt: number) {
-    if (!this.busy) return;
-    this.mix += dt / this.dur;
+    if (!this.dir) return;
+    this.mix += (this.dir * dt) / this.dur;
     if (this.mix >= 1) {
       this.a = this.b;
       this.mix = 0;
-      this.busy = false;
+      this.dir = 0;
+    } else if (this.mix <= 0) {
+      this.b = this.a;
+      this.mix = 0;
+      this.dir = 0;
     }
   }
 }
@@ -453,11 +462,12 @@ export class ParticleStage {
   private clicks = new Float32Array(16);
   private clickAge = [9, 9, 9, 9];
   private clickHead = 0;
+  private tap: { x: number; y: number; t: number; id: number } | null = null;
   private flashStart = -99;
   private flashHold = 0.25;
   private sweep = { x0: 0, x1: 0, start: -99, dur: 1.3 };
   private revealMul = 0;
-  private perf = { acc: 0, n: 0, since: 0, settled: false };
+  private perf = { acc: 0, n: 0, since: 0, settled: false, before: 0 };
   private frameWin: Window | null = null;
   private detachFrame: (() => void) | null = null;
   private rebuildTimer = 0;
@@ -494,6 +504,15 @@ export class ParticleStage {
       e.preventDefault();
       this.lost = true;
       this.stop();
+      // Nothing is drawn any more: pages that hid text the particles were
+      // carrying show it again until the context returns (onReady fires anew).
+      this.ready = false;
+      this.readyFired = false;
+      try {
+        this.cfg.onLost?.();
+      } catch {
+        /* page callback */
+      }
     };
     this.onRestored = () => {
       this.lost = false;
@@ -579,13 +598,32 @@ export class ParticleStage {
     this.mouse.moved = true;
   }
 
+  /**
+   * Mouse buttons click at once. Touch and pen only count as a tap: a press
+   * that turns into a scroll swipe (pointercancel, or travel) is not a click.
+   */
+  private pressStart(e: PointerEvent, x: number, y: number) {
+    if (e.button !== 0) return;
+    if (e.pointerType === "mouse") this.click(x, y);
+    else this.tap = { x, y, t: performance.now(), id: e.pointerId };
+  }
+
+  private pressEnd(e: PointerEvent, x: number, y: number) {
+    const t = this.tap;
+    this.tap = null;
+    if (!t || t.id !== e.pointerId) return;
+    if (Math.hypot(x - t.x, y - t.y) < 12 && performance.now() - t.t < 450) this.click(x, y);
+  }
+
   private bind() {
     const passive = { passive: true } as AddEventListenerOptions;
     this.on(window, "pointermove", ((e: PointerEvent) => this.pointerAt(e.clientX, e.clientY, e.pointerType !== "mouse")) as EventListener, passive);
     this.on(window, "pointerdown", ((e: PointerEvent) => {
       this.pointerAt(e.clientX, e.clientY, e.pointerType !== "mouse");
-      if (e.button === 0) this.click(e.clientX, e.clientY);
+      this.pressStart(e, e.clientX, e.clientY);
     }) as EventListener, passive);
+    this.on(window, "pointerup", ((e: PointerEvent) => this.pressEnd(e, e.clientX, e.clientY)) as EventListener, passive);
+    this.on(window, "pointercancel", (() => (this.tap = null)) as EventListener, passive);
     this.on(window, "touchmove", ((e: TouchEvent) => {
       const t = e.touches[0];
       if (t) this.pointerAt(t.clientX, t.clientY, true);
@@ -705,6 +743,10 @@ export class ParticleStage {
       sharpen: s.sharpen ?? 0,
     }));
     this.mixer.reset(0);
+    // A flash from the click that navigated here must not pull particles
+    // into the previous page's shapes while the new ones are being built.
+    this.flashStart = -99;
+    this.sweep.start = -99;
     this.inkOverride = null;
     this.lightNow = this.wantLight();
     this.modeFade = 1;
@@ -730,8 +772,12 @@ export class ParticleStage {
     const parent = this.canvas.parentElement;
     if (parent) parent.style.zIndex = front ? "40" : "-1";
     const blend = front ? (this.isLight ? "multiply" : "screen") : "normal";
-    this.canvas.style.mixBlendMode = blend;
-    this.netCanvas.style.mixBlendMode = blend;
+    // The fixed layer is its own stacking context, so the blend has to sit on
+    // the layer itself to mix with the page underneath (on the canvases it
+    // would only blend with the empty layer).
+    if (parent) parent.style.mixBlendMode = blend;
+    this.canvas.style.mixBlendMode = "normal";
+    this.netCanvas.style.mixBlendMode = "normal";
     this.netCanvas.style.display = this.cfg.network ? "block" : "none";
   }
 
@@ -739,6 +785,7 @@ export class ParticleStage {
     this.detachFrame?.();
     this.detachFrame = null;
     this.frameWin = null;
+    this.text.setFrame(null);
     const getFrame = this.cfg.frame;
     if (!getFrame) {
       this.lastScroll = this.scrollY = window.scrollY;
@@ -751,7 +798,9 @@ export class ParticleStage {
       let doc: Document;
       try {
         doc = win.document;
-        if (!doc || doc.readyState === "loading") return false;
+        // A fresh iframe first holds an initial about:blank document that
+        // already reports "complete"; wait for the real page.
+        if (!doc || doc.readyState === "loading" || doc.URL === "about:blank") return false;
       } catch {
         return false;
       }
@@ -763,8 +812,13 @@ export class ParticleStage {
       const down = (e: PointerEvent) => {
         const r = off();
         this.pointerAt(e.clientX + r.left, e.clientY + r.top, e.pointerType !== "mouse");
-        if (e.button === 0) this.click(e.clientX + r.left, e.clientY + r.top);
+        this.pressStart(e, e.clientX + r.left, e.clientY + r.top);
       };
+      const up = (e: PointerEvent) => {
+        const r = off();
+        this.pressEnd(e, e.clientX + r.left, e.clientY + r.top);
+      };
+      const cancel = () => (this.tap = null);
       const touch = (e: TouchEvent) => {
         const t = e.touches[0];
         const r = off();
@@ -775,13 +829,26 @@ export class ParticleStage {
       };
       win.addEventListener("pointermove", move, { passive: true });
       win.addEventListener("pointerdown", down, { passive: true });
+      win.addEventListener("pointerup", up, { passive: true });
+      win.addEventListener("pointercancel", cancel, { passive: true });
       win.addEventListener("touchmove", touch, { passive: true });
       doc.documentElement.addEventListener("pointerleave", leave, { passive: true });
       this.frameWin = win;
       this.lastScroll = this.scrollY = win.scrollY;
+      this.text.setFrame(iframe);
+      // A reload replaces the document (and drops these listeners).
+      const reload = () => {
+        if (this.cfg.frame !== getFrame) return;
+        this.attachFrame();
+        this.scheduleRebuild(0);
+      };
+      iframe.addEventListener("load", reload);
       this.detachFrame = () => {
+        iframe.removeEventListener("load", reload);
         win.removeEventListener("pointermove", move);
         win.removeEventListener("pointerdown", down);
+        win.removeEventListener("pointerup", up);
+        win.removeEventListener("pointercancel", cancel);
         win.removeEventListener("touchmove", touch);
         doc.documentElement.removeEventListener("pointerleave", leave);
       };
@@ -790,7 +857,12 @@ export class ParticleStage {
     if (!tryAttach()) {
       let tries = 0;
       const iv = window.setInterval(() => {
-        if (this.cfg.frame !== getFrame || tries++ > 80 || tryAttach()) window.clearInterval(iv);
+        if (this.cfg.frame !== getFrame || tries++ > 80) window.clearInterval(iv);
+        else if (tryAttach()) {
+          window.clearInterval(iv);
+          // Scenes that read the frame document were built without it.
+          this.scheduleRebuild(0);
+        }
       }, 150);
       this.detachFrame = () => window.clearInterval(iv);
     }
@@ -936,7 +1008,7 @@ export class ParticleStage {
     this.updateTrail(dt);
     gl.uploadTrail(this.trail);
     // ---- where the copy is (page text is always in the main document)
-    if (this.text.update(this.t, window.scrollY, this.w, this.h, Math.abs(this.scrollVel) > 40)) gl.uploadText(this.text.canvas);
+    if (this.text.update(this.t, sy, this.w, this.h, Math.abs(this.scrollVel) > 40)) gl.uploadText(this.text.canvas);
 
     // ---- page logic
     const ctl: FrameCtl = {
@@ -1032,12 +1104,15 @@ export class ParticleStage {
     const pa = this.paramsFor(this.mixer.a);
     const pb = this.paramsFor(this.mixer.b);
     const flow = this.opt("flow");
+    // A phone sees a narrow slice of the noise field, so the loose particles
+    // would pile into one or two banks; a finer field keeps several filaments.
+    const fscale = clamp(1300 / Math.max(this.w, this.h, 1), 1, 1.7);
     const reduced = this.reduced;
     const mm = this.opt("mouseMode");
 
     gl.step({
       dt: reduced ? 0.016 : dt,
-      time: this.t,
+      time: reduced ? 0 : this.t,
       scroll: sy,
       scrollDelta: reduced ? 0 : sd,
       mouse: [m.x, m.y],
@@ -1053,22 +1128,28 @@ export class ParticleStage {
       groups: this.gates,
       glow: this.glows,
       joints: this.joints,
-      flash: reduced ? 0 : flash,
+      flash: reduced || !this.ready ? 0 : flash,
       clicks: this.clicks,
-      flow: reduced ? [flow[0], 0, 0] : flow,
+      flow: reduced ? [flow[0] * fscale, 0, 0] : [flow[0] * fscale, flow[1], flow[2]],
       teleport: reduced,
       sweep: [sweepX, 70],
     });
 
     if (skipDraw) return;
+    // Additive light grows with particle density, so dense set-ups (high
+    // tiers, small screens) dim each particle to keep the field from blowing
+    // out. Reference: 32k particles on 1440x900.
+    const density = this.count / Math.max(1, this.w * this.h);
+    const dk = clamp(Math.pow(0.0253 / density, 0.4), 0.6, 1);
+    const dks = clamp(Math.pow(0.0253 / density, 0.25), 0.72, 1);
     gl.render({
       size: this.opt("size") * (this.mobile ? 1.15 : 1),
       streak: reduced ? 0 : this.opt("streak"),
       hue: this.opt("hue"),
       light: this.isLight,
       alpha: this.modeFade,
-      freeAlpha: this.opt("freeAlpha") * (this.isLight ? 1.1 : 1),
-      shapeAlpha: this.opt("shapeAlpha"),
+      freeAlpha: this.opt("freeAlpha") * (this.isLight ? 1.1 : 1) * dk,
+      shapeAlpha: this.opt("shapeAlpha") * dks,
       scan: this.scanU,
       textDim: this.opt("textDim"),
     });
@@ -1082,6 +1163,9 @@ export class ParticleStage {
       } catch {
         /* page gone */
       }
+      // Pages fade out the text the particles now carry; map the copy again
+      // once that fade is over so the particle text is not dimmed as copy.
+      this.text.schedule(this.t + 0.85);
     }
     this.adapt(rawDt);
   }
@@ -1143,6 +1227,7 @@ export class ParticleStage {
   private adapt(rawDt: number) {
     if (this.forced || this.reduced) return;
     const p = this.perf;
+    if (p.settled) return;
     p.since += rawDt;
     if (p.since < 2.5 || rawDt > 0.25) return; // warm-up, ignore hitches/tab switches
     p.acc += rawDt;
@@ -1151,19 +1236,27 @@ export class ParticleStage {
     const avg = p.acc / p.n;
     p.acc = 0;
     p.n = 0;
-    if (avg > 1 / 42 && this.tier > 0) {
-      this.tier -= avg > 1 / 24 && this.tier > 1 ? 2 : 1;
-      this.count = TIERS[this.tier];
-      this.measure();
-      if (this.gl) {
-        this.gl.resize(this.w, this.h, this.dpr);
-        this.gl.init(this.count, this.w, this.h);
-      }
-      this.net.resize(this.w, this.h, Math.min(this.dpr, 2));
-      this.rebuild();
-      p.since = 0;
+    if (avg <= 1 / 42) {
+      p.before = 0;
+      return;
     }
+    // A slow cadence that a lighter tier did not speed up is a refresh cap
+    // (power saving, 30 Hz displays), not GPU load: stop stepping down.
+    if (p.before && avg > p.before * 0.88) {
+      p.settled = true;
+      return;
+    }
+    if (this.tier === 0 || !this.gl) return;
+    p.before = avg;
+    this.tier -= avg > 1 / 24 && this.tier > 1 ? 2 : 1;
+    this.count = TIERS[this.tier];
+    // Keep every particle where it is and simply run fewer of them (parts
+    // take shuffled ids, so shapes thin out evenly), then rebuild targets.
+    this.gl.setActiveCount(this.count);
+    this.rebuild();
+    p.since = 0;
   }
+
 
   dispose() {
     this.disposed = true;

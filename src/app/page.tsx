@@ -21,6 +21,7 @@ export default function Home() {
   const hoverRef = useRef(-1);
   const [particlesReady, setParticlesReady] = useState(false);
   const onReady = useCallback(() => setParticlesReady(true), []);
+  const onLost = useCallback(() => setParticlesReady(false), []);
 
   const ink = isWhite ? "#111" : "#ededed";
   const muted = isWhite ? "#4a4a4a" : "#a3a3a3";
@@ -29,7 +30,7 @@ export default function Home() {
 
   return (
     <>
-    <HomeParticles nameRef={nameRef} menuRef={menuRef} hoverRef={hoverRef} onReady={onReady} />
+    <HomeParticles nameRef={nameRef} menuRef={menuRef} hoverRef={hoverRef} onReady={onReady} onLost={onLost} />
     <div
       className={`home-hero relative min-h-[calc(100svh-4rem)] flex items-center justify-center overflow-hidden transition-colors duration-500 ${
         isWhite ? "theme-white" : "theme-black"

@@ -27,8 +27,12 @@ export class TextOcclusion {
   private rects = new Float32Array(0);
   private n = 0;
   private next = 0;
+  /** requested collection times still ahead (each is honoured on its own) */
+  private due: number[] = [];
   private dirty = true;
   private lastScroll = NaN;
+  /** a same-origin iframe that holds the page's copy (Sleev), if any */
+  private frame: HTMLIFrameElement | null = null;
 
   constructor() {
     this.canvas = document.createElement("canvas");
@@ -39,21 +43,60 @@ export class TextOcclusion {
     this.ctx = ctx;
   }
 
-  /** Ask for a fresh collection no later than time `at` (stage seconds). */
+  /**
+   * Ask for a collection at time `at` (stage seconds). Every request gets
+   * its own collection, so an earlier routine refresh cannot absorb a
+   * request meant for after a fade has finished.
+   */
   schedule(at: number) {
+    if (this.due.length < 16) this.due.push(at);
     this.next = Math.min(this.next, at);
   }
 
+  /**
+   * Read the copy from a same-origin iframe instead of the page (or from the
+   * page again with null). Its coordinates join the page's: frame document
+   * position plus the iframe's offset, scrolled by the frame's own scroll.
+   */
+  setFrame(frame: HTMLIFrameElement | null) {
+    if (frame === this.frame) return;
+    this.frame = frame;
+    this.next = 0;
+  }
+
   private collect() {
-    const root = document.querySelector("main") ?? document.body;
-    const sx = window.scrollX;
-    const sy = window.scrollY;
-    const range = document.createRange();
+    let doc: Document = document;
+    let view: Window = window;
+    let ox = 0;
+    let oy = 0;
+    if (this.frame) {
+      try {
+        const d = this.frame.contentDocument;
+        if (d?.defaultView) {
+          doc = d;
+          view = d.defaultView;
+          const off = this.frame.getBoundingClientRect();
+          ox = off.left;
+          oy = off.top;
+        }
+      } catch {
+        /* cross-origin: fall back to the page */
+      }
+    }
+    const root = doc.querySelector("main") ?? doc.body;
+    if (!root) {
+      this.n = 0;
+      this.dirty = true;
+      return;
+    }
+    const sx = view.scrollX + ox;
+    const sy = view.scrollY + oy;
+    const range = doc.createRange();
     const ok = new Map<Element, boolean>();
     const visible = (el: Element) => {
       let v = ok.get(el);
       if (v === undefined) {
-        const cs = getComputedStyle(el);
+        const cs = view.getComputedStyle(el);
         // Gradient text (background-clip: text) is visible despite a
         // transparent fill; particle-drawn text has a transparent fill only.
         const clip = cs.getPropertyValue("background-clip") + cs.getPropertyValue("-webkit-background-clip");
@@ -66,7 +109,7 @@ export class TextOcclusion {
       return v;
     };
     const out: number[] = [];
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let count = 0;
     for (let node = walker.nextNode(); node && count < MAX_NODES; node = walker.nextNode()) {
       const text = node.nodeValue;
@@ -100,7 +143,10 @@ export class TextOcclusion {
       }
       // Layout settles (fonts, images, reveal animations); keep the map
       // fresh, more often while the page is moving.
-      this.next = t + (scrolling ? 0.5 : 2.5);
+      this.due = this.due.filter((d) => d > t);
+      let next = t + (scrolling ? 0.5 : 2.5);
+      for (const d of this.due) next = Math.min(next, d);
+      this.next = next;
     }
     const cw = Math.max(8, Math.ceil(w * SCALE));
     const ch = Math.max(8, Math.ceil(h * SCALE));
@@ -118,7 +164,12 @@ export class TextOcclusion {
     c.fillRect(0, 0, cw, ch);
     c.filter = "blur(1px)";
     c.fillStyle = "#fff";
-    const sx = window.scrollX;
+    let sx = window.scrollX;
+    try {
+      if (this.frame?.contentWindow) sx = this.frame.contentWindow.scrollX;
+    } catch {
+      /* cross-origin */
+    }
     const r = this.rects;
     for (let i = 0; i < this.n; i++) {
       const o = i * 4;

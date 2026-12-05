@@ -39,6 +39,9 @@ export function ParticleProvider({ children }: { children: ReactNode }) {
     const settle = (m: "gl" | "fallback" | "off") => {
       modeRef.current = m;
       setMode(m);
+      // The first page registered before this effect ran (children's effects
+      // run first), so hand its hue to the 2D field here.
+      if (m === "fallback") setFallbackHue(currentRef.current?.hue ?? 0.4);
     };
     if (q === "off") {
       settle("off");
@@ -50,6 +53,22 @@ export function ParticleProvider({ children }: { children: ReactNode }) {
     }
     let cancelled = false;
     let stage: ParticleStage | null = null;
+    // A lost GPU context usually comes back within a moment; if it does not,
+    // switch to the 2D field for the rest of the visit.
+    const canvas = canvasRef.current;
+    let lostTimer = 0;
+    const onLost = () => {
+      window.clearTimeout(lostTimer);
+      lostTimer = window.setTimeout(() => {
+        stage?.dispose();
+        stage = null;
+        stageRef.current = null;
+        settle("fallback");
+      }, 4000);
+    };
+    const onRestored = () => window.clearTimeout(lostTimer);
+    canvas?.addEventListener("webglcontextlost", onLost);
+    canvas?.addEventListener("webglcontextrestored", onRestored);
     import("./stage")
       .then(({ ParticleStage }) => {
         if (cancelled || !canvasRef.current || !netRef.current) return;
@@ -74,6 +93,9 @@ export function ParticleProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
       window.clearTimeout(clearTimer.current);
+      window.clearTimeout(lostTimer);
+      canvas?.removeEventListener("webglcontextlost", onLost);
+      canvas?.removeEventListener("webglcontextrestored", onRestored);
       stage?.dispose();
       stageRef.current = null;
     };

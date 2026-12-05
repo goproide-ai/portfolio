@@ -96,6 +96,7 @@ export function webgl2Supported(): boolean {
 export class GLParticles {
   readonly gl: WebGL2RenderingContext;
   count = 0;
+  private capacity = 0;
   private sim: WebGLProgram;
   private draw: WebGLProgram;
   private simLocs: Locs = new Map();
@@ -164,6 +165,7 @@ export class GLParticles {
     const gl = this.gl;
     this.releaseBuffers();
     this.count = count;
+    this.capacity = count;
     this.rows = Math.ceil(count / TEX_W);
     this.viewW = viewW;
     this.viewH = viewH;
@@ -230,6 +232,14 @@ export class GLParticles {
     this.drawVao = [];
     this.state = [];
     this.seed = null;
+  }
+
+  /**
+   * Simulate and draw only the first n particles (a lower quality tier)
+   * without touching any particle state or the target layout.
+   */
+  setActiveCount(n: number) {
+    this.count = Math.max(0, Math.min(n, this.capacity));
   }
 
   get rowsPerScene() {

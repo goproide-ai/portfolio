@@ -10,7 +10,7 @@
 
 import { useEffect, useRef } from "react";
 import { useParticleApi } from "../ParticleProvider";
-import { activeAnchor, aspectBox, atPageEnd, enterProgress, stageBox } from "../layout";
+import { activeAnchor, aspectBox, atPageEnd, enterProgress, stageBox, textRect } from "../layout";
 import { imageMask, loadImage, maskPart, networkMasks, optimizedSrc, textMask, MONO } from "../shapes";
 
 const ANCHORS = ["hero", "network", "poster", "beyond"];
@@ -52,6 +52,29 @@ export default function ActivitiesParticles() {
           sigma: SIGMA[0],
           sharpen: 1,
           parts: ({ w, h, mobile }) => {
+            const hero = document.querySelector('[data-pscene="hero"]');
+            const sy = window.scrollY;
+            if (!(mobile || w < 900)) {
+              // Wide screens: the free corner right of the intro copy and
+              // above the first list rows (page coordinates, so it scrolls
+              // away with them instead of sliding over the list).
+              let right = 0;
+              hero?.querySelectorAll("h1, p").forEach((e) => (right = Math.max(right, textRect(e).right)));
+              const list = document.querySelector('[data-pscene="network"] .space-y-px');
+              const x = Math.max(w * 0.44, right + w * 0.025);
+              const y0 = Math.max(72, h * 0.1);
+              const y1 = list ? list.getBoundingClientRect().top + sy - 12 : h * 0.62;
+              const c = { x, y: y0, w: w * 0.97 - x, h: y1 - y0 };
+              if (c.w >= w * 0.3 && c.h >= 220) {
+                return [maskPart(textMask(["AI", "DESIGN"], c, { weight: 800, max: 300, lineHeight: 0.98 }), 2, 1, 0.6)];
+              }
+            } else if (hero) {
+              // Phones: one line in the band between the header and the
+              // page title; the copy below fills the width.
+              const top = hero.getBoundingClientRect().top + sy;
+              const c = { x: w * 0.05, y: 78, w: w * 0.9, h: top - 12 - 78 };
+              if (c.h >= 40) return [maskPart(textMask(["AI DESIGN"], c, { weight: 800, max: 120, lineHeight: 1 }), 2, 1, 0.32)];
+            }
             const b = stageBox(w, h, mobile, { left: 0.44, top: 0.16, bottom: 0.16 });
             return [maskPart(textMask(["AI", "DESIGN"], b, { weight: 800, max: 300, lineHeight: 0.98 }), 1, 1, 0.6)];
           },
