@@ -5,6 +5,10 @@ import ContactParticles from "@/components/particles/scenes/ContactParticles";
 import { useRef, useState } from "react";
 import { useTheme } from "@/context/ThemeContext";
 
+// Busan World Design Capital 2028: the banner under the contact card and the
+// event view it opens. Hidden for now; set to true to bring both back.
+const SHOW_WDC = false;
+
 const wdcNews = [
   {
     title: "Busan Metropolitan City designated World Design Capital 2028",
@@ -75,7 +79,7 @@ export default function Contact() {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  if (showEvent) {
+  if (SHOW_WDC && showEvent) {
     return (
       <div className="relative min-h-[calc(100vh-4rem)] overflow-hidden py-20 px-6">
         <ContactParticles />
@@ -245,15 +249,17 @@ export default function Contact() {
         </p>
 
         {/* WDC Banner */}
-        <button onClick={() => setShowEvent(true)} className="mt-12 overflow-hidden rounded-lg w-full hover:opacity-90 transition-opacity">
-          <Image
-            src="/pptx/wdc_banner.jpg"
-            alt="World Design Capital Busan 2028"
-            width={1200}
-            height={400}
-            className="w-full h-auto"
-          />
-        </button>
+        {SHOW_WDC && (
+          <button onClick={() => setShowEvent(true)} className="mt-12 overflow-hidden rounded-lg w-full hover:opacity-90 transition-opacity">
+            <Image
+              src="/pptx/wdc_banner.jpg"
+              alt="World Design Capital Busan 2028"
+              width={1200}
+              height={400}
+              className="w-full h-auto"
+            />
+          </button>
+        )}
       </div>
     </div>
   );
