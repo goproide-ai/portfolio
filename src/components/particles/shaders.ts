@@ -119,12 +119,20 @@ uniform float uMouseK;             // scales the pointer forces
 uniform float uClump;              // 0 evenly spread dust .. 1 nebula banks and lanes
 uniform vec4 uOrbit;               // orbit rings: share of particles that join, clearing, glow, -
 uniform vec4 uPart;                // pointer parting: strength in scene A, B; radius (px) in scene A, B
-uniform vec2 uPartAt;              // the pointer itself (uMouse is the eased copy the lens follows)
-uniform vec4 uPartX;               // parting: push (px) in scene A, B; side push share in scene A, B
-uniform vec2 uPartVel;             // the pointer's own velocity, lightly smoothed (px/s)
+uniform vec2 uPartAt;              // the pointer itself, or a little ahead of a quick one (uMouse is the eased copy the lens follows)
+uniform vec4 uPartX;               // parting: push (px) in scene A, B; floor (page px, 0 none) in scene A, B
+uniform vec2 uPartPath[4];         // where the pointer was over the last half second, newest first
+uniform float uPartOn;             // the pointer's presence for the parting's push (comes and goes at once; uMouseOn eases)
 uniform float uTeleport;           // reduced motion: snap to targets
 
 ${NOISE}
+
+// Distance from p to the segment a-b.
+float segDist(vec2 p, vec2 a, vec2 b) {
+  vec2 ab = b - a;
+  float h = clamp(dot(p - a, ab) / max(dot(ab, ab), 0.001), 0.0, 1.0);
+  return length(p - a - ab * h);
+}
 
 void main() {
   int id = gl_VertexID;
@@ -231,65 +239,48 @@ void main() {
   acc += toT * (18.0 + 78.0 * w) * w;
   acc += vec2(-toT.y, toT.x) * 0.8 * w * smoothstep(24.0, 320.0, dist);
 
-  // Parting: a pointer passing through a shape opens a path. Its particles
-  // give way in a soft vortex (a radial push with a swirl, fading out
-  // smoothly at the radius) and spring back once it has gone. The push grows
-  // with the spring that holds them, so the opening keeps its size however
-  // firmly the lens has gathered the shape; its strength is its own (partX),
-  // not the reach, so a wide reach on a big screen does not throw the letters
-  // farther. The particles need a moment to give way, so a quick sweep must
-  // not find the letters still standing where the pointer is: the parting
-  // centres on the pointer itself (the eased uMouse trails a fast sweep by
-  // tens of px), a little ahead of it along its motion, and a faster pointer
-  // pushes harder (a resting one keeps the same opening). Both follow the
-  // pointer's own velocity (uPartVel): the eased one lags a stop or a turn,
-  // and the opening would run on ahead of a pointer that has already stopped.
-  // No clean circle: each particle gives way a little more or less than its
-  // neighbours (a sandy edge), the outline drifts in two slow lobes (angles
-  // by multiple-angle formulas, no atan: undefined at the centre itself), and
-  // behind a moving pointer the push eases so the path closes in its wake.
-  // A click flash assembles the shape whole: the path stays shut while it
-  // lasts.
+  // Parting: a pointer passing through a shape opens a path, as the first
+  // hero did. Its particles give way in a soft vortex (a radial push with a
+  // swirl, fading out smoothly at the radius) and spring back once it has
+  // gone. Push, spring and damping are that hero's own (per 60 Hz frame: a
+  // push of 9 f^2 px with f = 1 - d/R, a spring of 0.055, damping 0.82),
+  // which gives the opening its size and its calm; the push (partX, px) is
+  // what holds the particles off against that spring. A shape's own spring
+  // is far softer, so the particles are held on that firmer one, and damped
+  // like it, around the pointer and along the path it took over the last
+  // half second: there the path closes behind it as it did, and elsewhere
+  // the shape keeps its own feel. The parting centres on the pointer itself
+  // (uPartAt; the eased uMouse trails a quick sweep by tens of px), or with a
+  // wide reach a little ahead of a moving one. It pushes as soon as the
+  // pointer comes in and stops as soon as it leaves the page, as that hero's
+  // did (uPartOn; uMouseOn eases in over half a second, and a quick pointer
+  // coming in over the letters would find them barely parting); the firmer
+  // spring eases off with uMouseOn, so a pointer that has just left still
+  // holds the path while it closes. The particles it pushes down keep above
+  // a floor (partX, page px; 0: none), the line of text under the shape:
+  // near it they only give way sideways, and one carried past it springs
+  // straight back. A click flash assembles the shape whole: the path stays
+  // shut while it lasts.
   float calm = 0.0;
+  float firm = 0.0;
   if (has && part.x > 0.0) {
-    vec2 pv = uPartVel;
-    float msp = length(pv);
-    // its centre runs 25 ms ahead of the pointer (at most half the radius)
-    vec2 dq = p - uPartAt - pv * (0.025 * min(1.0, 0.5 * part.y / max(msp * 0.025, 1.0)));
+    float reach = max(part.y, 1.0);
+    float held = smoothstep(0.0, 0.6, w) * (1.0 - flash);
+    vec2 dq = p - uPartAt;
     float rq = length(dq) + 0.001;
     vec2 nq = dq / rq;
-    vec2 tq = vec2(-nq.y, nq.x);
-    float u = max(1.0 - rq / max(part.y, 1.0), 0.0);
+    float u = max(1.0 - rq / reach, 0.0);
     calm = min(u * 2.5, 1.0) * uMouseOn * min(part.x, 1.0);
-    float c3 = nq.x * (4.0 * nq.x * nq.x - 3.0);
-    float s3 = nq.y * (3.0 - 4.0 * nq.y * nq.y);
-    float c2 = nq.x * nq.x - nq.y * nq.y;
-    float s2 = 2.0 * nq.x * nq.y;
-    float a1 = uTime * 0.9;
-    float a2 = 1.7 - uTime * 0.6;
-    float lobe = 1.0 + 0.21 * (s3 * cos(a1) + c3 * sin(a1)) + 0.14 * (s2 * cos(a2) + c2 * sin(a2));
-    float give = 0.8 + 0.4 * fract(aSeed.z * 9.7 + aSeed.w * 4.3);
-    float behind = clamp(-dot(nq, pv) / max(msp, 1.0), 0.0, 1.0) * min(msp / 400.0, 1.0);
-    float hold = 1.05 * (partX.x > 0.0 ? partX.x : part.y) * part.x * (18.0 + 78.0 * w) * w * uMouseOn * (1.0 - flash);
-    float push = u * u * hold * (1.0 + 0.3 * min(msp / 1200.0, 1.0));
-    // A quick pointer moves the particles in its path straight aside rather
-    // than shoving them on ahead (a pile running before it, flung far when
-    // it turns): a share of the push, growing with its speed, goes sideways,
-    // only as far as a corridor of half the reach (80 to 96 px: about the
-    // letters' own height, so it does not spill onto the line below) and only
-    // from a little ahead of the pointer to well behind it.
-    float side = clamp(partX.y, 0.0, 1.0) * min(msp / 600.0, 1.0);
-    acc += (nq + tq * 0.5) * push * lobe * give * (1.0 - 0.7 * behind) * (1.0 - side);
-    if (side > 0.0) {
-      vec2 hv = pv / max(msp, 1.0);
-      vec2 pr = vec2(-hv.y, hv.x);
-      float along = dot(dq, hv);
-      float across = dot(dq, pr);
-      float ul = max(1.0 - abs(across) / clamp(0.5 * part.y, 80.0, 96.0), 0.0);
-      float ga = along >= 0.0 ? max(1.0 - along / max(0.7 * part.y, 1.0), 0.0) : max(1.0 + along / max(1.2 * part.y, 1.0), 0.0);
-      ga = ga * ga * (3.0 - 2.0 * ga);
-      acc += pr * clamp(across * 0.25, -1.0, 1.0) * ul * ul * ga * hold * give * side;
-    }
+    float dz = min(min(segDist(p, uPartAt, uPartPath[0]), segDist(p, uPartPath[0], uPartPath[1])),
+                   min(segDist(p, uPartPath[1], uPartPath[2]), segDist(p, uPartPath[2], uPartPath[3])));
+    // (a pointer that has just left still holds them while they close)
+    firm = (1.0 - smoothstep(reach, 1.3 * reach, dz)) * held * min(uMouseOn * 4.0, 1.0);
+    acc += toT * max(198.0 - (18.0 + 78.0 * w) * w, 0.0) * firm;
+    vec2 push = (nq + vec2(-nq.y, nq.x) * 0.35) * (u * u * partX.x * 198.0 * part.x * uPartOn * held);
+    float floorY = partX.y > 0.0 ? partX.y - uScroll : 1.0e9;
+    if (push.y > 0.0) push.y *= clamp((floorY - p.y) / (0.07 * reach), 0.0, 1.0);
+    acc += push;
+    acc.y -= max(p.y - floorY, 0.0) * 792.0 * firm;
   }
 
   // Excited groups shimmer.
@@ -307,9 +298,10 @@ void main() {
     acc += nd * uOrbit.y * clear * uMouseK;
     acc += uMouseVel * fall * 1.2 * (1.0 - w) * (1.0 - min(orbit * 4.0, 1.0)) * uMouseK;
   } else {
-    // (shape particles that a pointer parts answer to the parting alone:
-    // dragged along as well, they would pile up ahead of a quick sweep)
-    acc += uMouseVel * fall * 2.6 * (1.0 - 0.6 * w) * uMouseK * (has && part.x > 0.0 ? 1.0 - w : 1.0);
+    // (shape particles that a pointer parts answer to the parting alone, as
+    // the first hero's did: dragged along as well, they would pile up ahead
+    // of a quick sweep)
+    acc += uMouseVel * fall * 2.6 * (1.0 - 0.6 * w) * uMouseK * (has && part.x > 0.0 ? 0.0 : 1.0);
   }
 
   for (int k = 0; k < 4; k++) {
@@ -325,7 +317,8 @@ void main() {
     acc += (dc / rc) * ring * c.w * 15000.0 * exp(-c.z * 2.0);
   }
 
-  float damp = pow(mix(0.965, 0.84, w), dt * 60.0);
+  // (particles a pointer is parting take the first hero's damping)
+  float damp = pow(mix(mix(0.965, 0.84, w), 0.82, firm), dt * 60.0);
   v = (v + acc * dt) * damp;
   float sp = length(v);
   if (sp > 2800.0) v *= 2800.0 / sp;

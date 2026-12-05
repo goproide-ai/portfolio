@@ -32,15 +32,14 @@ export default function HomeParticles({ nameRef, menuRef, hoverRef, onReady, onL
     let nameSigma = 15;
     // Same for the index words: their phone size is a third of the desktop one.
     let indexSigma = 4;
-    // A mouse or pen passing through the name parts the letters (as the first
-    // hero did). On a desktop its reach follows the viewport exactly like that
-    // one did, with the same push at every width (that hero's push did not
-    // grow with its reach), and a quick pointer moves the letters in its path
-    // aside rather than on ahead. On a phone, where the name is a third of the
-    // size, the reach and push shrink with the type.
-    let nameReach = 170;
-    let namePush = 172.8;
-    let nameSide = 0.6;
+    // A mouse or pen passing through the name parts the letters as the first
+    // hero did: its reach followed the viewport, its push was the same at
+    // every width. Where the type is set small (below the layout's 768 px
+    // step, a phone or a narrow window), both shrink with it. The letters it
+    // pushes down keep above the line under the name.
+    let nameReach = 172.8;
+    let namePush = 163.6;
+    let nameFloor = 0;
     // The display face is only used here; arriving from another page it may
     // still be loading. Builds wait for it a little; if it lands later the
     // letters are redrawn in place (same particles).
@@ -81,24 +80,23 @@ export default function HomeParticles({ nameRef, menuRef, hoverRef, onReady, onL
           lens: 1,
           sigma: 15,
           sharpen: 1,
-          part: 1.1,
+          part: 1,
           parts: async (c) => {
             const el = nameRef.current;
             stale = false;
             if (el) {
               const fs = parseFloat(getComputedStyle(el).fontSize) || 136;
               nameSigma = Math.min(15, fs * 0.11);
-              const reach = Math.min(220, Math.max(120, c.w * 0.12));
-              if (c.mobile || c.w < 768) {
-                nameReach = reach * Math.min(1, Math.max(0.3, fs / 136));
-                namePush = nameReach;
-                nameSide = 0;
-              } else {
-                nameReach = reach;
-                // (what the reach at 1440 px pushes with, at every width)
-                namePush = 172.8;
-                nameSide = 0.6;
-              }
+              const small = c.w < 768 ? Math.min(1, Math.max(0.3, fs / 136)) : 1;
+              nameReach = Math.min(220, Math.max(120, c.w * 0.12)) * small;
+              // (that hero pushed 9 px a frame at the pointer against a
+              // spring of 0.055 a frame: 9 / 0.055 = 163.6 px)
+              namePush = 163.6 * small;
+              // The subtitle starts about a quarter of the type size under the
+              // name's box (more on a phone): the letters keep above a sixth,
+              // which leaves the few px they overshoot it clear of the text.
+              const r = el.getBoundingClientRect();
+              nameFloor = r.bottom + window.scrollY + fs * 0.16;
               if (!(await fontsFor(el))) stale = true;
             }
             const m = el && elementTextMask(el, "page", { pad: 12 });
@@ -154,7 +152,7 @@ export default function HomeParticles({ nameRef, menuRef, hoverRef, onReady, onL
         const inIndex = !!mr && mr.top < f.h * 0.62;
         f.setScene(inIndex ? 1 : 0);
         // Scrolling away blows the name apart before it regroups below.
-        f.params(0, { reveal: 0.62 * (1 - clamp01(f.scrollY / (f.h * 0.55))), sigma: nameSigma, partRadius: nameReach, partPush: namePush, partSide: nameSide });
+        f.params(0, { reveal: 0.62 * (1 - clamp01(f.scrollY / (f.h * 0.55))), sigma: nameSigma, partRadius: nameReach, partPush: namePush, partFloor: nameFloor });
         f.params(1, { sigma: indexSigma });
 
         const els = words();

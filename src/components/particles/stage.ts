@@ -22,17 +22,19 @@ export interface SceneParams {
   /** how much the lens removes the diffusion noise, 0..1 */
   sharpen: number;
   /** a mouse or pen passing through the shape parts its particles in a soft
-   *  vortex, opening a path that closes behind it: 0 (none) .. 1 (an opening
-   *  of about 0.38 x partRadius under a resting pointer; more opens wider) */
+   *  vortex, opening a path that closes behind it (the first hero's push,
+   *  spring and damping): 0 (none) .. 1 (that hero's push; more pushes
+   *  harder) */
   part: number;
   /** reach of that parting, px (0: the page's mouseRadius) */
   partRadius: number;
-  /** push of that parting, px: what holds the opening against the spring
-   *  (0: the reach, so a wider reach also pushes harder) */
+  /** push of that parting, px: how far it holds the particles off against
+   *  the spring that brings them back (a resting pointer opens a hole of
+   *  0.3 to 0.45 x this, wider with a wider reach; 0: the reach) */
   partPush: number;
-  /** share of the push a quick pointer turns sideways, moving the particles
-   *  in its path straight aside instead of shoving them on ahead: 0 .. 1 */
-  partSide: number;
+  /** a line the parted particles keep above, page y in px (the top of the
+   *  text set under the shape, say): 0 none */
+  partFloor: number;
 }
 
 export interface BuildCtx {
@@ -377,8 +379,16 @@ export class ParticleStage {
   private fadeAcc = 0;
   private mouse: MouseState = { x: -9999, y: -9999, vx: 0, vy: 0, on: 0, present: false, touch: false, finger: false, idle: 999, moved: false };
   private rawMouse = { x: -9999, y: -9999, t: 0, inside: false };
-  /** the pointer's own velocity for the parting, and where it was last frame */
+  /** where the pointer was over the last half second, a knot every 0.15 s
+   *  (newest first), and when the newest knot was set: the parting holds
+   *  the particles along that path while it closes behind the pointer */
+  private partPath = new Float32Array(8);
+  private partKnotT = 0;
+  /** the pointer's own velocity, lightly smoothed, and where it was last frame */
   private partVel = { x: 0, y: 0, lx: 0, ly: 0 };
+  /** the pointer's presence for the parting's push: it comes and goes within
+   *  a tenth of a second, as the first hero's push did (`mouse.on` eases) */
+  private partIn = 0;
   private lastMouse = { x: 0, y: 0 };
   private roadLast = { x: 0, y: 0, ok: false };
   /** the pointer came back (or a new touch landed) since the last frame */
@@ -734,7 +744,7 @@ export class ParticleStage {
       part: s.part ?? 0,
       partRadius: s.partRadius ?? 0,
       partPush: s.partPush ?? 0,
-      partSide: s.partSide ?? 0,
+      partFloor: s.partFloor ?? 0,
     }));
     this.mixer.reset(0);
     const pal = next.palette ?? DEFAULT_PALETTE;
@@ -1042,9 +1052,24 @@ export class ParticleStage {
     const ivy = snapped ? 0 : (m.y - py) / dt;
     m.vx += (clamp(ivx, -4000, 4000) - m.vx) * Math.min(1, dt * 12);
     m.vy += (clamp(ivy, -4000, 4000) - m.vy) * Math.min(1, dt * 12);
-    // The parting reads the pointer's own velocity, only lightly smoothed:
-    // the eased one lags a stop or a turn by a tenth of a second, and the
-    // opening would run on ahead of a pointer that has already stopped.
+    // The path the pointer itself took over the last half second, for the
+    // parting. A pointer that comes back starts a new one; one that left
+    // keeps its last, which shrinks into the spot where it left.
+    const pp = this.partPath;
+    if (snapped || !m.moved) {
+      for (let j = 0; j < 8; j += 2) {
+        pp[j] = raw.x;
+        pp[j + 1] = raw.y;
+      }
+      this.partKnotT = this.t;
+    } else if (this.t - this.partKnotT >= 0.15) {
+      pp.copyWithin(2, 0, 6);
+      pp[0] = raw.x;
+      pp[1] = raw.y;
+      this.partKnotT = this.t;
+    }
+    // ... and its own velocity, only lightly smoothed (the eased one lags a
+    // stop or a turn by a tenth of a second).
     const pv = this.partVel;
     if (snapped || !raw.inside) {
       pv.x = 0;
@@ -1058,6 +1083,7 @@ export class ParticleStage {
     pv.ly = raw.y;
     const target = m.present ? (m.touch && m.idle > 1.2 ? 0 : 1) : 0;
     m.on += (target - m.on) * Math.min(1, dt * (target > m.on ? 6 : 2.5));
+    this.partIn += (target - this.partIn) * Math.min(1, dt * 20);
 
     // ---- an empty field (population 0, as on Sleev): once it has been cleared
     // there is nothing to simulate or draw, so the frame stops here. The GPU
@@ -1183,6 +1209,14 @@ export class ParticleStage {
     const partOn = this.reduced || m.finger ? 0 : 1;
     const qa = this.partFor(this.mixer.a);
     const qb = this.partFor(this.mixer.b);
+    // A wide parting centres a little ahead of a moving pointer (7.5 ms
+    // along its velocity): the particles need a moment to give way, and a
+    // quick sweep would find the letters still standing where the pointer
+    // is. With the short reach of a narrow window (140 px or less; the lead
+    // comes in over the next 10) it does not: there the hole a resting
+    // pointer keeps is too small to cover that lead, and the front of a
+    // pointer that stops dead would stay open.
+    const lead = this.reduced ? 0 : 0.0075 * clamp(((qa[0] > 0 ? qa[1] : qb[1]) - 140) / 10, 0, 1);
     let flow = this.opt("flow");
     // A phone sees a narrow slice of the noise field, so the loose particles
     // would pile into one or two banks; a finer field keeps several filaments.
@@ -1224,9 +1258,10 @@ export class ParticleStage {
       part: [qa[0] * partOn, qb[0] * partOn, qa[1], qb[1]],
       // (the eased pointer trails a quick sweep by tens of px: a path must
       // open where the pointer is)
-      partAt: [raw.x, raw.y],
+      partAt: [raw.x + this.partVel.x * lead, raw.y + this.partVel.y * lead],
       partX: [qa[2], qb[2], qa[3], qb[3]],
-      partVel: reduced ? [0, 0] : [pv.x, pv.y],
+      partPath: this.partPath,
+      partOn: reduced ? 0 : this.partIn,
       teleport: reduced,
       sweep: [sweepX, 70],
     });
@@ -1302,7 +1337,7 @@ export class ParticleStage {
     return [r, l, o.sigma ?? base.sigma, o.sharpen ?? base.sharpen];
   }
 
-  /** pointer parting of scene i: strength, radius (px), push (px), side share */
+  /** pointer parting of scene i: strength, radius (px), push (px), floor (page y, px; 0 none) */
   private partFor(i: number): [number, number, number, number] {
     const base = this.sceneParams[i];
     if (!base) return [0, 1, 1, 0];
@@ -1311,7 +1346,7 @@ export class ParticleStage {
     let r = o.partRadius ?? base.partRadius;
     r = r > 0 ? r : Math.max(1, this.opt("mouseRadius"));
     const push = o.partPush ?? base.partPush;
-    return [k, r, push > 0 ? push : r, clamp(o.partSide ?? base.partSide, 0, 1)];
+    return [k, r, push > 0 ? push : r, Math.max(0, o.partFloor ?? base.partFloor)];
   }
 
   private updateTrail(dt: number) {

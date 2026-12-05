@@ -41,12 +41,17 @@ export interface SimUniforms {
   orbit: [number, number, number, number];
   /** pointer parting of shape particles: strength in scene A, B; radius (px) in scene A, B */
   part: [number, number, number, number];
-  /** where the parting centres: the pointer itself, not the eased `mouse` */
+  /** where the parting centres: the pointer itself (a little ahead of a quick
+   *  one), not the eased `mouse` */
   partAt: [number, number];
-  /** the parting's push (px) in scene A, B; its side push share in scene A, B */
+  /** the parting's push (px) in scene A, B; its floor (page y, px; 0 none) in scene A, B */
   partX: [number, number, number, number];
-  /** the pointer's own velocity, lightly smoothed (px/s), for the parting */
-  partVel: [number, number];
+  /** where the pointer was over the last half second, for the parting: 4 x
+   *  (x, y), newest first */
+  partPath: Float32Array;
+  /** the pointer's presence for the parting's push, 0..1: it comes and goes
+   *  within a tenth of a second (`mouseOn` eases in over half a second) */
+  partOn: number;
   teleport: boolean;
 }
 
@@ -367,7 +372,8 @@ export class GLParticles {
     gl.uniform4f(L("uPart"), u.part[0], u.part[1], u.part[2], u.part[3]);
     gl.uniform2f(L("uPartAt"), u.partAt[0], u.partAt[1]);
     gl.uniform4f(L("uPartX"), u.partX[0], u.partX[1], u.partX[2], u.partX[3]);
-    gl.uniform2f(L("uPartVel"), u.partVel[0], u.partVel[1]);
+    gl.uniform2fv(L("uPartPath"), u.partPath);
+    gl.uniform1f(L("uPartOn"), u.partOn);
     gl.uniform1f(L("uTeleport"), u.teleport ? 1 : 0);
 
     gl.activeTexture(gl.TEXTURE0);
