@@ -108,17 +108,17 @@ export default function Home() {
         className="absolute bottom-6 left-6 right-24 md:left-10 md:right-auto z-20 font-sans text-xs leading-5 animate-fadeIn"
         style={{ color: quiet, animationDelay: "2s", animationFillMode: "both" }}
       >
-        {isSnow ? (
-          <>
+        {/* The snow can't be played with under reduced motion: keep the usual hints there. */}
+        {isSnow && (
+          <span className="motion-reduce:hidden">
             <span className="hidden md:inline">Hold and flick to throw a snowball · Sweep through the drift · Scroll for the index</span>
             <span className="md:hidden">Tap for a flurry · Scroll for the index</span>
-          </>
-        ) : (
-          <>
-            <span className="hidden md:inline">Move to bring the name into focus · Click to assemble · Scroll for the index</span>
-            <span className="md:hidden">Touch to focus · Tap to assemble · Scroll for the index</span>
-          </>
+          </span>
         )}
+        <span className={isSnow ? "hidden motion-reduce:inline" : undefined}>
+          <span className="hidden md:inline">Move to bring the name into focus · Click to assemble · Scroll for the index</span>
+          <span className="md:hidden">Touch to focus · Tap to assemble · Scroll for the index</span>
+        </span>
       </p>
 
       {/* Theme toggle */}
