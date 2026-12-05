@@ -79,7 +79,11 @@ function audioContextClass(): typeof AudioContext | undefined {
 }
 
 function loadEngine() {
-  return (engineModule ??= import("./synth"));
+  // a failed load is not kept, so the next start asks for the chunk again
+  return (engineModule ??= import("./synth").catch((err: unknown) => {
+    engineModule = null;
+    throw err;
+  }));
 }
 
 /** First use on the client: feature check, visibility handling, the development hook. */
@@ -168,7 +172,12 @@ export function startCarol(): void {
       else engine.play(START_FADE);
     },
     () => {
-      if (gen === generation) update({ playing: false, starting: false });
+      if (gen !== generation) return;
+      update({ playing: false, starting: false });
+      // nothing will play on this context: close it rather than leave it running silently
+      // (the next click makes a new one inside its own gesture)
+      if (ctx === c) ctx = null;
+      if (c.state !== "closed") c.close().catch(noop);
     },
   );
 }

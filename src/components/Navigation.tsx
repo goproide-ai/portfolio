@@ -38,7 +38,9 @@ const CAROL_CSS = `
 /**
  * Plays or stops the Christmas carols (shown only in the Christmas theme).
  * The Sleev page lays a light nav over its page, so there the toggle takes
- * that page's dark ink instead of the usual grey and white.
+ * that page's dark ink instead of the usual grey and white. (That page
+ * inks the rest of the nav inline; data-carol-toggle keeps it off the
+ * toggle, whose hover would otherwise stop working.)
  */
 function CarolToggle({ onSleev }: { onSleev: boolean }) {
   const { playing, title, supported } = useCarol();
@@ -48,6 +50,7 @@ function CarolToggle({ onSleev }: { onSleev: boolean }) {
     <button
       type="button"
       onClick={toggleCarol}
+      data-carol-toggle=""
       aria-label="Christmas carol"
       aria-pressed={playing}
       title={playing ? `Now playing: ${title || "Jingle Bells"} (public-domain carol) - click to stop` : "Play Christmas carols"}

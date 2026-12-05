@@ -817,6 +817,11 @@ export class CarolEngine {
   /** how far ahead events are placed: HORIZON, stretched for a while after a stalled tick */
   private ahead = HORIZON;
   private lastTick = 0;
+  /** loop position the current play-through comes in at, and its fade-in */
+  private entry = 0;
+  private fadeIn = 0;
+  /** nothing of the current play-through is placed yet, so its start can still move */
+  private fresh = false;
   /** events dropped because the main thread stalled past LATE (for tests) */
   private dropped = 0;
   private title = "";
@@ -858,25 +863,34 @@ export class CarolEngine {
    */
   play(fadeIn: number) {
     if (this.session) return;
-    const s = new Session(this.ctx, this.ir, this.input);
-    this.session = s;
-    const now = this.ctx.currentTime;
-    const start = now + LEAD_IN;
-    const pos = this.stoppedAt === null ? 0 : this.nextBar(this.stoppedAt);
-    this.origin = start - pos;
-    this.since = start;
-    // humanised accompaniment can sit a few ms before the bar line we come in on
-    this.until = pos > 0 ? start - 0.012 : start;
-    this.entries.push({ at: start, pos });
+    this.session = new Session(this.ctx, this.ir, this.input);
+    this.entry = this.stoppedAt === null ? 0 : this.nextBar(this.stoppedAt);
+    this.fadeIn = fadeIn;
+    this.fresh = true;
+    this.entries.push({ at: 0, pos: this.entry });
     if (this.entries.length > 20) this.entries.shift();
+    const now = this.ctx.currentTime;
+    this.startAt(now);
     this.ahead = HORIZON;
     this.lastTick = now;
-    const g = s.out.gain;
-    g.setValueAtTime(0, now);
-    g.linearRampToValueAtTime(1, start + fadeIn);
-    this.setTitle(this.spanAt(pos).title);
-    this.tick();
+    this.setTitle(this.spanAt(this.entry).title);
     this.timer = setInterval(this.tick, TICK_MS);
+  }
+
+  /** Puts the current play-through's first note LEAD_IN after `now`, fading in from silence. */
+  private startAt(now: number) {
+    const s = this.session;
+    if (!s) return;
+    const start = now + LEAD_IN;
+    this.origin = start - this.entry;
+    this.since = start;
+    // humanised accompaniment can sit a few ms before the bar line we come in on
+    this.until = this.entry > 0 ? start - 0.012 : start;
+    this.entries[this.entries.length - 1].at = start;
+    const g = s.out.gain;
+    g.cancelScheduledValues(0);
+    g.setValueAtTime(0, now);
+    g.linearRampToValueAtTime(1, start + this.fadeIn);
   }
 
   /** Fades out, stops placing notes and drops the play-through's graph once silent. */
@@ -972,6 +986,11 @@ export class CarolEngine {
     const gap = now - this.lastTick;
     this.lastTick = now;
     this.ahead = gap > 0.06 && gap < 5 ? Math.min(MAX_AHEAD, Math.max(this.ahead, gap * 1.6)) : Math.max(HORIZON, this.ahead * 0.995);
+    if (this.fresh) {
+      this.fresh = false;
+      // [A] the first notes have less than half their lead-in left (or are gone): start later
+      if (this.until - now < LEAD_IN / 2) this.startAt(now);
+    }
     const to = now + this.ahead;
     if (to > this.until) {
       this.schedule(s, this.origin, this.until, to);
