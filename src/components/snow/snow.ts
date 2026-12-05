@@ -181,10 +181,10 @@ function roundSprite() {
     const c = s / 2;
     const g = x.createRadialGradient(c, c, 0, c, c, c);
     g.addColorStop(0, "rgba(255,255,255,1)");
-    g.addColorStop(0.17, "rgba(252,253,255,1)");
-    g.addColorStop(0.3, "rgba(236,244,255,0.8)");
-    g.addColorStop(0.42, "rgba(214,229,255,0.26)");
-    g.addColorStop(0.66, "rgba(190,212,255,0.07)");
+    g.addColorStop(0.2, "rgba(252,253,255,1)");
+    g.addColorStop(0.32, "rgba(238,245,255,0.82)");
+    g.addColorStop(0.45, "rgba(214,229,255,0.3)");
+    g.addColorStop(0.68, "rgba(190,212,255,0.09)");
     g.addColorStop(1, "rgba(190,212,255,0)");
     x.fillStyle = g;
     x.fillRect(0, 0, s, s);
@@ -1039,7 +1039,7 @@ export class SnowScene {
       this.sparkD[i] = rand(-0.5, 5);
       this.sparkPh[i] = Math.random() * TAU;
       this.sparkRate[i] = rand(0.35, 1.1);
-      this.sparkSize[i] = rand(2.2, 4.4);
+      this.sparkSize[i] = rand(3, 6);
     }
   }
 
@@ -1116,7 +1116,7 @@ export class SnowScene {
       const c = cands[i];
       if (!isVisible(c.el) || this.floating(c.el)) continue;
       if (c.el.matches(TEXT_SELECTOR)) this.textSurfaces(c.el, out, sx, sy);
-      else this.addSurface(c.el, 0, c.left + sx, c.top + sy, c.w, boxH, out);
+      else this.addSurface(c.el, 0, c.left + sx, c.top + sy, c.w, boxH, null, 0, out);
     }
     this.surfaces = out;
   }
@@ -1476,6 +1476,8 @@ export class SnowScene {
       const s = this.onScreen[k];
       if (x < s.sx || x > s.sx + s.w) continue;
       const lx = x - s.sx;
+      // between words it falls straight through
+      if (this.capSample(s.cap.lim, s.cap, lx) < 0.5) continue;
       const top = s.sy - this.capAt(s.cap, lx);
       if (y0 < top && y1 >= top) {
         this.capAdd(s.cap, lx, 0.35 * r);
@@ -1630,7 +1632,7 @@ export class SnowScene {
       relax(h, n, 1.3, 0.3, this.flip);
       let peak = 0;
       for (let i = 0; i < n; i++) {
-        const m = lim[i] * 1.25 + 0.2;
+        const m = SnowScene.capTop(lim[i]);
         if (h[i] > m) h[i] = m;
         if (h[i] > peak) peak = h[i];
       }
@@ -2018,11 +2020,20 @@ export class SnowScene {
   }
 
   private capAt(cap: Cap, lx: number) {
+    return this.capSample(cap.h, cap, lx);
+  }
+
+  private capSample(a: Float32Array, cap: Cap, lx: number) {
     const u = (lx / cap.w) * (cap.n - 1);
     const i = Math.floor(u);
-    if (i < 0) return cap.h[0];
-    if (i >= cap.n - 1) return cap.h[cap.n - 1];
-    return cap.h[i] + (cap.h[i + 1] - cap.h[i]) * (u - i);
+    if (i < 0) return a[0];
+    if (i >= cap.n - 1) return a[cap.n - 1];
+    return a[i] + (a[i + 1] - a[i]) * (u - i);
+  }
+
+  /** the most snow a cap column holds (a little over its fill target) */
+  private static capTop(lim: number) {
+    return lim > 0.05 ? lim * 1.25 + 0.2 : 0;
   }
 
   private capAdd(cap: Cap, lx: number, amount: number) {
@@ -2030,7 +2041,7 @@ export class SnowScene {
     for (let k = -1; k <= 1; k++) {
       const i = c + k;
       if (i < 0 || i >= cap.n) continue;
-      cap.h[i] = Math.min(cap.lim[i] * 1.25 + 0.2, cap.h[i] + amount * (k === 0 ? 0.5 : 0.25));
+      cap.h[i] = Math.min(SnowScene.capTop(cap.lim[i]), cap.h[i] + amount * (k === 0 ? 0.5 : 0.25));
     }
   }
 
@@ -2040,7 +2051,7 @@ export class SnowScene {
       const u = (i * sp - lx) / hw;
       if (u <= -1 || u >= 1) continue;
       const b = 1 - u * u;
-      cap.h[i] = Math.min(cap.lim[i] * 1.25 + 0.2, cap.h[i] + peak * b * b);
+      cap.h[i] = Math.min(SnowScene.capTop(cap.lim[i]), cap.h[i] + peak * b * b);
     }
   }
 
@@ -2255,11 +2266,11 @@ export class SnowScene {
     const n = this.sparkX.length;
     for (let i = 0; i < n; i++) {
       const s = Math.sin(t * this.sparkRate[i] + this.sparkPh[i]);
-      if (s < 0.9) continue;
+      if (s < 0.86) continue;
       const x = this.sparkX[i];
       const hh = this.driftAt(x);
       if (hh < 5) continue;
-      const a = ((s - 0.9) / 0.1) ** 2 * Math.min(1, (hh - 5) / 10);
+      const a = ((s - 0.86) / 0.14) ** 2 * Math.min(1, (hh - 5) / 10);
       const size = this.sparkSize[i] * (0.55 + 0.45 * a) * STAR_SCALE;
       const y = H - hh + this.sparkD[i];
       ctx.globalAlpha = a;
@@ -2331,12 +2342,15 @@ export class SnowScene {
     return g;
   }
 
-  /** Caps are drawn in their own coordinates: origin at the left end of the base line. */
+  /**
+   * Caps are drawn in their own coordinates (origin at the left end of the
+   * line the snow sits on), one stretch at a time: the columns rise from the
+   * base with rounded ends and droop a pixel over each end.
+   */
   private drawCaps() {
     const ctx = this.ctx;
     const d = this.dpr;
     const ov = 1.5;
-    ctx.lineWidth = 1;
     for (let k = 0; k < this.onCount; k++) {
       const s = this.onScreen[k];
       const cap = s.cap;
@@ -2344,34 +2358,59 @@ export class SnowScene {
       const h = cap.h;
       const n = cap.n;
       const sp = s.w / (n - 1);
+      const runs = cap.runs;
+      const fill = this.capGradient(cap.maxH);
+      const rim = Math.min(1, cap.peak / 4);
       ctx.setTransform(d, 0, 0, d, s.sx * d, s.sy * d);
-      ctx.beginPath();
-      ctx.moveTo(-ov, 0.9);
-      let px = 0;
-      let py = -h[0];
-      ctx.quadraticCurveTo(-ov, py, px, py);
-      for (let i = 1; i < n; i++) {
-        const x = i * sp;
-        const y = -h[i];
-        ctx.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2);
-        px = x;
-        py = y;
+      for (let r = 0; r < runs.length; r += 2) {
+        const a = Math.max(0, runs[r] - 1);
+        const b = Math.min(n - 1, runs[r + 1] + 1);
+        this.capPath(h, a, b, sp, ov, true);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = fill;
+        ctx.fill();
+        // soft light along the top
+        this.capPath(h, a, b, sp, ov, false);
+        ctx.globalAlpha = rim;
+        ctx.strokeStyle = "rgba(255,255,255,0.2)";
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        // a faint shadow line where the snow meets the edge
+        ctx.strokeStyle = CAP_EDGE;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(a * sp - ov + 1, 0.9);
+        ctx.lineTo(b * sp + ov - 1, 0.9);
+        ctx.stroke();
       }
-      ctx.lineTo(px, py);
-      ctx.quadraticCurveTo(s.w + ov, py, s.w + ov, 0.9);
-      ctx.closePath();
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = this.capGradient(cap.maxH);
-      ctx.fill();
-      // a faint shadow line where the snow meets the edge
-      ctx.globalAlpha = Math.min(1, cap.peak / 3);
-      ctx.strokeStyle = CAP_EDGE;
-      ctx.beginPath();
-      ctx.moveTo(-ov + 1, 0.9);
-      ctx.lineTo(s.w + ov - 1, 0.9);
-      ctx.stroke();
     }
     ctx.setTransform(d, 0, 0, d, 0, 0);
+  }
+
+  /** The outline of cap columns a..b: closed down to the base, or just the top. */
+  private capPath(h: Float32Array, a: number, b: number, sp: number, ov: number, closed: boolean) {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    let px = a * sp;
+    let py = -h[a];
+    if (closed) {
+      ctx.moveTo(px - ov, 0.9);
+      ctx.quadraticCurveTo(px - ov, py, px, py);
+    } else {
+      ctx.moveTo(px, py);
+    }
+    for (let i = a + 1; i <= b; i++) {
+      const x = i * sp;
+      const y = -h[i];
+      ctx.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2);
+      px = x;
+      py = y;
+    }
+    ctx.lineTo(px, py);
+    if (closed) {
+      ctx.quadraticCurveTo(px + ov, py, px + ov, 0.9);
+      ctx.closePath();
+    }
   }
 
   private drawBall(x: number, y: number, r: number, rot: number) {
