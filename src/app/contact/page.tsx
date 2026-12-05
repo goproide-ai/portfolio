@@ -96,7 +96,7 @@ export default function Contact() {
 
           {/* Title */}
           <div className="mt-12">
-            <p className="font-mono text-[10px] tracking-[0.5em] uppercase mb-6" style={{ color: "#8B5CF6" }}>
+            <p className="font-mono text-xs tracking-[0.3em] uppercase mb-6" style={{ color: "#8B5CF6" }}>
               World Design Capital 2028
             </p>
             <button
@@ -113,7 +113,7 @@ export default function Contact() {
 
           {/* News */}
           <div className="mb-12">
-            <h2 className="font-mono text-[10px] tracking-[0.3em] text-[#38BDF8] uppercase mb-6">Related News</h2>
+            <h2 className="font-mono text-xs tracking-[0.3em] text-[#38BDF8] uppercase mb-6">Related News</h2>
             <div className="space-y-px">
               {wdcNews.map((n, i) => (
                 <a
@@ -124,13 +124,13 @@ export default function Contact() {
                   className={`group flex items-center gap-6 py-5 px-4 border-b transition-colors ${isWhite ? "bg-white border-[#e5e5e5] hover:bg-[#f5f3ec]" : "bg-[#0a0a0a] border-[#1a1a1a] hover:bg-[#111]"}`}
                 >
                   <div className={`w-10 h-10 border flex items-center justify-center shrink-0 ${isWhite ? "border-[#ccc]" : "border-[#2a2a2a]"}`}>
-                    <span className={`font-mono text-[9px] ${isWhite ? "text-[#888]" : "text-[#555]"}`}>{String(i + 1).padStart(2, "0")}</span>
+                    <span className={`font-mono text-[11px] ${isWhite ? "text-[#888]" : "text-[#8a8a8a]"}`}>{String(i + 1).padStart(2, "0")}</span>
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className={`font-mono text-[9px] mb-1 ${isWhite ? "text-[#888]" : "text-[#555]"}`}>{n.source}</p>
-                    <h3 className={`text-sm group-hover:text-[#8B5CF6] transition-colors leading-6 ${isWhite ? "text-[#333]" : "text-[#ccc]"}`}>{n.title}</h3>
+                    <p className={`font-mono text-[11px] mb-1 ${isWhite ? "text-[#888]" : "text-[#8a8a8a]"}`}>{n.source}</p>
+                    <h3 className={`text-sm group-hover:text-[#8B5CF6] transition-colors leading-6 ${isWhite ? "text-[#666]" : "text-[#ccc]"}`}>{n.title}</h3>
                   </div>
-                  <span className={`font-mono text-[10px] group-hover:text-[#8B5CF6] group-hover:translate-x-1 transition-all shrink-0 ${isWhite ? "text-[#888]" : "text-[#444]"}`}>→</span>
+                  <span className={`font-mono text-xs group-hover:text-[#8B5CF6] group-hover:translate-x-1 transition-all shrink-0 ${isWhite ? "text-[#888]" : "text-[#777]"}`}>→</span>
                 </a>
               ))}
             </div>
@@ -140,7 +140,7 @@ export default function Contact() {
           <div className="text-center">
             <button
               onClick={() => setShowEvent(false)}
-              className="font-mono text-[10px] tracking-[0.3em] text-[#555] hover:text-[#8B5CF6] transition-colors uppercase"
+              className="font-mono text-xs tracking-[0.3em] text-[#8a8a8a] hover:text-[#8B5CF6] transition-colors uppercase"
             >
               ← BACK
             </button>
@@ -162,7 +162,7 @@ export default function Contact() {
           <div className="absolute bottom-0 left-0 w-12 h-12 border-b border-l border-[#2a2a2a]" />
           <div className="absolute bottom-0 right-0 w-12 h-12 border-b border-r border-[#2a2a2a]" />
 
-          <p className="font-mono text-[10px] tracking-[0.5em] text-[#8B5CF6] uppercase mb-10">
+          <p className="font-mono text-xs tracking-[0.3em] text-[#8B5CF6] uppercase mb-10">
             Contact
           </p>
 
@@ -176,7 +176,7 @@ export default function Contact() {
           {/* Contact details */}
           <div className="space-y-10">
             <div>
-              <p className="font-mono text-[9px] tracking-[0.35em] text-[#555] uppercase mb-3">Email</p>
+              <p className="font-mono text-[11px] tracking-[0.35em] text-[#8a8a8a] uppercase mb-3">Email</p>
               <button
                 onClick={copyEmail}
                 className="text-base text-white hover:text-[#8B5CF6] transition-colors relative"
@@ -191,14 +191,14 @@ export default function Contact() {
             </div>
 
             <div>
-              <p className="font-mono text-[9px] tracking-[0.35em] text-[#555] uppercase mb-3">Affiliation</p>
+              <p className="font-mono text-[11px] tracking-[0.35em] text-[#8a8a8a] uppercase mb-3">Affiliation</p>
               <p className="text-sm text-[#999] leading-8">서울과학기술대학교 산업디자인학과</p>
-              <p className="text-xs text-[#666] leading-8">Seoul National University of Science and Technology</p>
-              <p className="text-xs text-[#666] leading-8">Department of Industrial Design</p>
+              <p className="text-xs text-[#999] leading-8">Seoul National University of Science and Technology</p>
+              <p className="text-xs text-[#999] leading-8">Department of Industrial Design</p>
             </div>
 
             <div>
-              <p className="font-mono text-[9px] tracking-[0.35em] text-[#555] uppercase mb-4">Links</p>
+              <p className="font-mono text-[11px] tracking-[0.35em] text-[#8a8a8a] uppercase mb-4">Links</p>
               <div className="flex flex-col gap-4">
                 <a
                   href="https://www.instagram.com/sungchan.design"
@@ -208,7 +208,7 @@ export default function Contact() {
                   onClick={(e) => { e.preventDefault(); window.open("https://www.instagram.com/sungchan.design", "_blank", "noopener,noreferrer"); }}
                 >
                   <span className="w-6 h-[1px] bg-[#333] group-hover:bg-[#8B5CF6] transition-colors" />
-                  <span className="font-mono text-xs text-[#666] group-hover:text-[#8B5CF6] transition-colors tracking-[0.1em]">
+                  <span className="font-mono text-xs text-[#999] group-hover:text-[#8B5CF6] transition-colors tracking-[0.1em]">
                     Instagram
                   </span>
                 </a>
@@ -219,7 +219,7 @@ export default function Contact() {
                   className="flex items-center gap-3 group"
                 >
                   <span className="w-6 h-[1px] bg-[#333] group-hover:bg-[#38BDF8] transition-colors" />
-                  <span className="font-mono text-xs text-[#666] group-hover:text-[#38BDF8] transition-colors tracking-[0.1em]">
+                  <span className="font-mono text-xs text-[#999] group-hover:text-[#38BDF8] transition-colors tracking-[0.1em]">
                     LinkedIn
                   </span>
                 </a>
@@ -230,7 +230,7 @@ export default function Contact() {
                   className="flex items-center gap-3 group"
                 >
                   <span className="w-6 h-[1px] bg-[#333] group-hover:bg-[#8B5CF6] transition-colors" />
-                  <span className="font-mono text-xs text-[#666] group-hover:text-[#8B5CF6] transition-colors tracking-[0.1em]">
+                  <span className="font-mono text-xs text-[#999] group-hover:text-[#8B5CF6] transition-colors tracking-[0.1em]">
                     Seoul Tech University
                   </span>
                 </a>
@@ -239,7 +239,7 @@ export default function Contact() {
           </div>
         </div>
 
-        <p className="font-mono text-[9px] text-[#333] text-center mt-8">
+        <p className="font-mono text-[11px] text-[#666] text-center mt-8">
           &copy; 2025 Sungchan Ko. All rights reserved.
         </p>
 

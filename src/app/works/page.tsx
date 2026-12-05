@@ -148,7 +148,7 @@ export default function Works() {
         <div className="mx-auto max-w-[1800px]">
           {/* Header */}
           <div className="mb-16">
-            <p className="font-mono text-[10px] tracking-[0.5em] text-[#8B5CF6] uppercase mb-4">Selected Works</p>
+            <p className="font-mono text-xs tracking-[0.3em] text-[#8B5CF6] uppercase mb-4">Selected Works</p>
             <h1 className="text-4xl md:text-5xl font-light tracking-tight gradient-text">Portfolio</h1>
           </div>
 
@@ -196,8 +196,8 @@ export default function Works() {
                         </div>
                       </div>
                       <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] via-transparent to-transparent opacity-60" />
-                      <span className="absolute top-3 left-3 font-mono text-[9px] text-[#666] bg-[#0a0a0a]/80 px-2 py-0.5">{p.num}</span>
-                      <span className="absolute top-3 right-3 font-mono text-[8px] text-[#555] bg-[#0a0a0a]/80 px-2 py-0.5 text-right whitespace-pre-line leading-4">{p.category}</span>
+                      <span className="absolute top-3 left-3 font-mono text-[11px] text-[#999] bg-[#0a0a0a]/80 px-2 py-0.5">{p.num}</span>
+                      <span className="absolute top-3 right-3 font-mono text-[11px] text-[#8a8a8a] bg-[#0a0a0a]/80 px-2 py-0.5 text-right whitespace-pre-line leading-4">{p.category}</span>
                     </div>
                   ) : (
                     <div className={`relative w-full aspect-[4/3] ${"imgBg" in p && p.imgBg === "black" ? "bg-[#000]" : "bg-[#111]"} overflow-hidden`}>
@@ -210,8 +210,8 @@ export default function Works() {
                         style={{ transformOrigin: "center center", objectPosition: ("imgFit" in p && p.imgFit === "cover-top") ? "50% 18%" : "center" }}
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] via-transparent to-transparent opacity-60" />
-                      <span className="absolute top-3 left-3 font-mono text-[9px] text-[#666] bg-[#0a0a0a]/80 px-2 py-0.5">{p.num}</span>
-                      <span className="absolute top-3 right-3 font-mono text-[8px] text-[#555] bg-[#0a0a0a]/80 px-2 py-0.5 text-right whitespace-pre-line leading-4">{p.category}</span>
+                      <span className="absolute top-3 left-3 font-mono text-[11px] text-[#999] bg-[#0a0a0a]/80 px-2 py-0.5">{p.num}</span>
+                      <span className="absolute top-3 right-3 font-mono text-[11px] text-[#8a8a8a] bg-[#0a0a0a]/80 px-2 py-0.5 text-right whitespace-pre-line leading-4">{p.category}</span>
                     </div>
                   )}
                 </div>
@@ -220,26 +220,26 @@ export default function Works() {
                 <div className="p-5">
                   <h3 className="text-base font-medium text-white tracking-wide mb-1 group-hover:text-[#8B5CF6] transition-colors">
                     {p.title}
-                    {p.id in links && <span className="ml-2 text-[10px] text-[#555] group-hover:text-[#8B5CF6]">↗</span>}
+                    {p.id in links && <span className="ml-2 text-xs text-[#8a8a8a] group-hover:text-[#8B5CF6]">↗</span>}
                   </h3>
-                  <p className="font-mono text-[9px] text-[#555] mb-3">{p.sub}</p>
+                  <p className="font-mono text-[11px] text-[#8a8a8a] mb-3">{p.sub}</p>
 
-                  <p className="font-mono text-[9px] text-[#444] mb-3">{p.role}</p>
+                  <p className="font-mono text-[11px] text-[#777] mb-3">{p.role}</p>
 
                   {p.awards.length > 0 && (
                     <div className="mt-3 space-y-1">
                       {p.awards.map((a, i) => (
-                        <p key={i} className="text-[10px] text-[#8B5CF6] leading-5">{a}</p>
+                        <p key={i} className="text-xs text-[#8B5CF6] leading-5">{a}</p>
                       ))}
                     </div>
                   )}
 
                   {p.patent && (
-                    <p className="mt-2 text-[10px] text-[#38BDF8] leading-5">Patent: {p.patent}</p>
+                    <p className="mt-2 text-xs text-[#38BDF8] leading-5">Patent: {p.patent}</p>
                   )}
 
                   {p.paper && (
-                    <p className="mt-2 text-[10px] text-[#666] leading-5 italic">{p.paper}</p>
+                    <p className="mt-2 text-xs text-[#999] leading-5 italic">{p.paper}</p>
                   )}
                 </div>
               </div>

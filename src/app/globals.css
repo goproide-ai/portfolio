@@ -177,6 +177,9 @@ html.theme-white [class~="text-[#999]"] { color: #555 !important; }
 html.theme-white [class~="text-[#888]"] { color: #666 !important; }
 html.theme-white [class~="text-[#666]"] { color: #777 !important; }
 html.theme-white [class~="text-[#555]"] { color: #888 !important; }
+html.theme-white [class~="text-[#8a8a8a]"] { color: #666 !important; }
+html.theme-white [class~="text-[#777]"] { color: #777 !important; }
+html.theme-white [class~="text-[#a78bfa]"] { color: #6d28d9 !important; }
 html.theme-white [class~="text-[#444]"] { color: #999 !important; }
 html.theme-white [class~="text-[#333]"] { color: #aaa !important; }
 html.theme-white [class~="text-[#2a2a2a]"] { color: #bbb !important; }
@@ -191,10 +194,6 @@ html.theme-white ::-webkit-scrollbar-thumb { background: #ccc; }
 html.theme-white canvas:not(.particle-hero):not(.particle-canvas) { opacity: 0.6; filter: invert(1) hue-rotate(180deg); }
 
 /* About page photo area stays dark */
-html.theme-white .md\:w-\[42\%\] { background-color: #0a0a0a !important; }
-html.theme-white .md\:w-\[42\%\] [class*="from-[#0a0a0a]"] { --tw-gradient-from: #0a0a0a !important; }
-html.theme-white .md\:w-\[42\%\] [class*="to-\[#0a0a0a\]"] { --tw-gradient-to: #0a0a0a !important; }
-html.theme-white .md\:w-\[42\%\] [class*="text-white"] { color: #fff !important; }
 
 .theme-white {
   --bg: #f5f5f5;
@@ -227,3 +226,16 @@ html.theme-white .md\:w-\[42\%\] [class*="text-white"] { color: #fff !important;
   html { scroll-behavior: auto; }
   .animate-fadeInUp, .animate-fadeIn { animation-duration: 1ms !important; animation-delay: 0ms !important; }
 }
+
+/* Section label — readable size, moderate tracking */
+.about-label {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.8125rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #a78bfa;
+}
+html.theme-white .about-label { color: #6d28d9; }
+
+/* Korean text: break between words, not syllables */
+body { word-break: keep-all; overflow-wrap: anywhere; }

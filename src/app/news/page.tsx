@@ -4,6 +4,15 @@ import FeaturedNewsCard from "@/components/FeaturedNewsCard";
 
 const featured = [
   {
+    id: "pm-uiux",
+    title: "국무총리 자문위원 위촉 — 공공누리집 UI/UX 위원회",
+    source: "디지털인사이트 · 2026.08",
+    desc: "한성숙 국무총리가 주재하는 공공누리집 UI/UX 위원회에 디자인·UX·AI 분야 민간전문가 10인 중 한 명으로 위촉. 정부24, 코레일+, 홈택스 등 국민이 자주 쓰는 공공 서비스의 사용성 개선을 자문.",
+    url: "https://ditoday.com/?p=151942",
+    img: null,
+    accent: "#38BDF8",
+  },
+  {
     id: "folin",
     title: "폴인(fol:in) 인터뷰",
     source: "중앙일보 폴인",
@@ -24,6 +33,36 @@ const featured = [
 ] as const;
 
 const others = [
+  {
+    title: "한성숙 국무총리, 공공누리집 UI/UX 위원회 주재 — 정부24·코레일+·홈택스 개선방안 발표",
+    source: "국제뉴스 · 2026.12",
+    url: "https://www.gukjenews.com/news/articleView.html?idxno=3773112",
+  },
+  {
+    title: "정부24서 AI로 민원서류 15종 발급… 공공누리집 UI/UX 위원회 개선안",
+    source: "뉴스1 · 2026.12",
+    url: "https://news1.kr/politics/president/6376799",
+  },
+  {
+    title: "공공누리집 회의 참석하는 한성숙 국무총리 (보도사진)",
+    source: "뉴스1",
+    url: "https://www.news1.kr/photos/8074425",
+  },
+  {
+    title: "한성숙 국무총리, 공공누리집 UI/UX 위원회 위촉식",
+    source: "뉴스서울 · 2026.08",
+    url: "https://newsseoul.co.kr/news/view/1065567614119960",
+  },
+  {
+    title: "AI 시대 미래 디자인 방향성 제시한 '퓨처 디자인 포럼' — AI 워크숍 결과 발표",
+    source: "산업인뉴스",
+    url: "https://www.sanupin-news.kr/news/articleView.html?idxno=14790",
+  },
+  {
+    title: "서울시립대 'AI 산업디자인' 특강",
+    source: "서울동북신문",
+    url: "https://www.dongbuknews.com/news/articleView.html?idxno=1503",
+  },
   {
     title: "삼성전자 고성찬 디자이너, K-디자인 어워드 2025 심사위원 위촉",
     source: "헤럴드경제",
@@ -99,22 +138,22 @@ export default function News() {
       <div className="relative z-10 py-20 px-6">
         <div className="max-w-6xl mx-auto">
           <div className="mb-16">
-            <p className="font-mono text-[10px] tracking-[0.5em] text-[#8B5CF6] uppercase mb-4">Press & Media</p>
+            <p className="font-mono text-xs tracking-[0.3em] text-[#8B5CF6] uppercase mb-4">Press & Media</p>
             <h1 className="text-4xl md:text-5xl font-light tracking-tight gradient-text mb-4">News</h1>
-            <p className="text-sm text-[#666] max-w-lg leading-7">
+            <p className="text-base text-[#ccc] max-w-lg leading-8">
               고성찬 디자이너의 활동과 관련된 뉴스 및 미디어 보도입니다.
             </p>
           </div>
 
           {/* Featured */}
-          <div className="grid md:grid-cols-2 gap-6 mb-16">
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6 mb-16">
             {featured.map((n) => (
               <FeaturedNewsCard key={n.id} {...n} />
             ))}
           </div>
 
           {/* Other */}
-          <h2 className="font-mono text-[10px] tracking-[0.3em] text-[#38BDF8] uppercase mb-6">More Coverage</h2>
+          <h2 className="font-mono text-xs tracking-[0.3em] text-[#38BDF8] uppercase mb-6">More Coverage</h2>
           <div className="space-y-px">
             {others.map((n, i) => (
               <Link
@@ -122,16 +161,16 @@ export default function News() {
                 href={n.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="group flex items-center gap-6 py-5 px-4 bg-[#0a0a0a] border-b border-[#1a1a1a] hover:bg-[#111] transition-colors"
+                className="group flex items-center gap-4 md:gap-6 py-5 px-3 md:px-4 bg-[#0a0a0a] border-b border-[#1a1a1a] hover:bg-[#111] transition-colors"
               >
-                <div className="w-10 h-10 border border-[#2a2a2a] flex items-center justify-center shrink-0">
-                  <span className="font-mono text-[9px] text-[#555]">{String(i + 1).padStart(2, "0")}</span>
+                <div className="hidden sm:flex w-10 h-10 border border-[#2a2a2a] items-center justify-center shrink-0">
+                  <span className="font-mono text-[11px] text-[#8a8a8a]">{String(i + 1).padStart(2, "0")}</span>
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="font-mono text-[9px] text-[#555] mb-1">{n.source}</p>
-                  <h3 className="text-sm text-[#ccc] group-hover:text-[#8B5CF6] transition-colors leading-6">{n.title}</h3>
+                  <p className="font-mono text-[11px] text-[#8a8a8a] mb-1">{n.source}</p>
+                  <h3 className="text-[15px] md:text-base text-[#ededed] group-hover:text-[#a78bfa] transition-colors leading-7">{n.title}</h3>
                 </div>
-                <span className="font-mono text-[10px] text-[#444] group-hover:text-[#8B5CF6] group-hover:translate-x-1 transition-all shrink-0">→</span>
+                <span className="font-mono text-xs text-[#777] group-hover:text-[#8B5CF6] group-hover:translate-x-1 transition-all shrink-0">→</span>
               </Link>
             ))}
           </div>

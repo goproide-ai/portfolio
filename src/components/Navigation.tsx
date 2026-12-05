@@ -38,7 +38,7 @@ export default function Navigation() {
                   : `text-xs tracking-[0.15em] uppercase transition-colors ${
                       pathname === item.href
                         ? "text-white"
-                        : "text-[#666] hover:text-[#999]"
+                        : "text-[#999] hover:text-[#999]"
                     }`
               }`}
             >
@@ -79,7 +79,7 @@ export default function Navigation() {
                 href={item.href}
                 onClick={() => setMobileOpen(false)}
                 className={`text-sm tracking-[0.15em] uppercase transition-colors py-1 ${
-                  pathname === item.href ? "text-white" : "text-[#666]"
+                  pathname === item.href ? "text-white" : "text-[#999]"
                 }`}
               >
                 {item.href === "/busan-is-good" ? (
