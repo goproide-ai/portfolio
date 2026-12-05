@@ -131,8 +131,13 @@ export default function Home() {
             </span>
           )}
           <span className={isSnow ? "hidden motion-reduce:inline" : undefined}>
-            <span className="hidden md:inline">Move to bring the name into focus · Click to assemble · Scroll for the index</span>
-            <span className="md:hidden">Touch to focus · Tap to assemble · Scroll for the index</span>
+            {/* Clicking assembles nothing under reduced motion, so that part goes there. */}
+            <span className="hidden pointer-fine:inline">
+              Move to bring the name into focus<span className="motion-reduce:hidden"> · Click to assemble</span> · Scroll for the index
+            </span>
+            <span className="pointer-fine:hidden">
+              Touch to focus<span className="motion-reduce:hidden"> · Tap to assemble</span> · Scroll for the index
+            </span>
           </span>
         </p>
 
