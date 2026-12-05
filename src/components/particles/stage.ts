@@ -345,6 +345,8 @@ export class ParticleStage {
   private buildToken = 0;
   private ready = false;
   private readyFired = false;
+  /** an empty field has been cleared from the canvas: frames idle until a page asks for particles */
+  private emptyShown = false;
   private raf = 0;
   private timer = 0;
   private last = 0;
@@ -1033,6 +1035,19 @@ export class ParticleStage {
     const target = m.present ? (m.touch && m.idle > 1.2 ? 0 : 1) : 0;
     m.on += (target - m.on) * Math.min(1, dt * (target > m.on ? 6 : 2.5));
 
+    // ---- an empty field (population 0, as on Sleev): once it has been cleared
+    // there is nothing to simulate or draw, so the frame stops here. The GPU
+    // stays idle and the device is not measured by a page that shows no
+    // particles (a heavy page would otherwise lower the tier for the whole
+    // visit). Only the lens memory keeps fading, so that no stale wake waits
+    // for the next page.
+    const empty = clamp(this.opt("population"), 0, 1) <= 0 && !cfg.network;
+    if (!empty) this.emptyShown = false;
+    else if (this.emptyShown && (!this.ready || this.readyFired)) {
+      this.updateTrail(dt);
+      return;
+    }
+
     // ---- lens trail (memory of where the cursor has been)
     this.updateTrail(dt);
     gl.uploadTrail(this.trail);
@@ -1226,6 +1241,8 @@ export class ParticleStage {
       freeSize: this.snowing ? SNOW_FREE_SIZE : 1,
       clicks: this.clicks,
     });
+    // (with population 0 that render cleared the canvas)
+    if (empty) this.emptyShown = true;
 
     if (cfg.network) {
       this.net.snowy = this.snowing;
@@ -1442,6 +1459,6 @@ export class ParticleStage {
 
   /** for debugging and QA */
   get info() {
-    return { count: this.count, tier: this.tier, dpr: this.dpr, ready: this.ready, scene: this.mixer.target, key: this.cfg.key };
+    return { count: this.count, tier: this.tier, dpr: this.dpr, ready: this.ready, scene: this.mixer.target, key: this.cfg.key, idle: this.emptyShown };
   }
 }
