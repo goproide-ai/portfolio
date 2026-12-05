@@ -12,8 +12,8 @@ export default function SleevPage() {
       nav.dataset.originalBg = nav.style.cssText;
       nav.style.cssText =
         "background: rgba(239, 236, 228, 0.55) !important; backdrop-filter: blur(20px) !important; border-bottom: 1px solid rgba(200, 195, 180, 0.2) !important;";
-      // Change text colors (not the carol toggle's: it inks itself for this page and keeps its hover)
-      const links = nav.querySelectorAll("a, span, button:not([data-carol-toggle])");
+      // Change text colors
+      const links = nav.querySelectorAll("a, span, button");
       links.forEach((el) => {
         const htmlEl = el as HTMLElement;
         htmlEl.dataset.originalColor = htmlEl.style.color;
@@ -30,7 +30,7 @@ export default function SleevPage() {
     return () => {
       if (nav) {
         nav.style.cssText = "";
-        const links = nav.querySelectorAll("a, span, button:not([data-carol-toggle])");
+        const links = nav.querySelectorAll("a, span, button");
         links.forEach((el) => {
           const htmlEl = el as HTMLElement;
           htmlEl.style.color = "";
