@@ -134,9 +134,17 @@ const HORIZON = 0.15;
  * changes, and notes are only ever placed from the main thread.
  */
 const MAX_AHEAD = 3;
-/** The first note of a play-through comes this long after play() so none of it starts late. */
+/**
+ * A play-through's first note is planned this long after play(), so the
+ * first tick can place it in time. A first tick with less than half of this
+ * left starts the play-through later instead (see play()).
+ */
 const LEAD_IN = 0.1;
-/** After a stalled main thread, events later than this are dropped rather than crammed in at once. */
+/**
+ * After a stalled main thread, events later than this are dropped rather
+ * than crammed in at once. (Until a play-through's first notes are placed,
+ * its start moves instead: see play().)
+ */
 const LATE = 0.08;
 
 // ─── The arrangement, as data ─────────────────────────────────────────────
@@ -860,6 +868,19 @@ export class CarolEngine {
   /**
    * Starts a play-through with a fade-in: from the top the first time, after
    * a stop from the next bar line after the point where it stopped.
+   *
+   * Nothing is placed here: the first tick places the first notes, and when
+   * it comes too late for the planned start, the play-through starts later,
+   * from the same bar line (startAt). A long task tends to follow play() at
+   * once (the click that starts the music also starts the snow; a tab that
+   * comes back starts drawing again). Nothing has sounded yet, so the later
+   * start is not heard, no note is dropped or crammed in late, and the late
+   * tick stretches the horizon over the stalls that follow. Placing the first
+   * bar up front here was measured too (headless Chromium with software
+   * WebGL, where the first tick came 1-3 s after play()): it still lost the
+   * next bar's downbeat in 7 of 9 starts; moving the start lost nothing in 9.
+   * Whatever must be ready before the first notes (sounds being prepared) can
+   * hold the first tick back the same way: the start just moves.
    */
   play(fadeIn: number) {
     if (this.session) return;
@@ -874,13 +895,6 @@ export class CarolEngine {
     this.ahead = HORIZON;
     this.lastTick = now;
     this.setTitle(this.spanAt(this.entry).title);
-    // [B] the first bar goes in up front (measurement variant)
-    const s = this.session;
-    const next = this.arr.bars.find((b) => b > this.entry + 1e-6) ?? this.arr.length;
-    this.schedule(s, this.origin, this.until, this.origin + next);
-    this.until = this.origin + next;
-    this.fresh = false;
-    this.tick();
     this.timer = setInterval(this.tick, TICK_MS);
   }
 
@@ -994,8 +1008,8 @@ export class CarolEngine {
     this.lastTick = now;
     this.ahead = gap > 0.06 && gap < 5 ? Math.min(MAX_AHEAD, Math.max(this.ahead, gap * 1.6)) : Math.max(HORIZON, this.ahead * 0.995);
     if (this.fresh) {
+      // the first placement: with less than half the lead-in left, the start moves (see play())
       this.fresh = false;
-      // [A] the first notes have less than half their lead-in left (or are gone): start later
       if (this.until - now < LEAD_IN / 2) this.startAt(now);
     }
     const to = now + this.ahead;
