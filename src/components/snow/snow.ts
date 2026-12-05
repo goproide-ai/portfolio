@@ -74,6 +74,11 @@ const SCARF_SHADE = "#a82c2c";
 /** how a plough ridge spreads over the columns ahead of a sweep */
 const RIDGE = [0.34, 0.3, 0.22, 0.14];
 
+/** Text in the case the page shows it in (text-transform), for measuring. */
+function cased(text: string, tt: string) {
+  return tt === "uppercase" ? text.toUpperCase() : tt === "lowercase" ? text.toLowerCase() : text;
+}
+
 function clamp(v: number, a: number, b: number) {
   return v < a ? a : v > b ? b : v;
 }
@@ -411,7 +416,7 @@ interface Flake {
 interface Cap {
   /** snow height per column */
   h: Float32Array;
-  /** fill target per column: rounded ends, soft lumps, nothing over word gaps */
+  /** fill target per column: pillowed stretches, soft lumps, nothing between them */
   lim: Float32Array;
   n: number;
   w: number;
@@ -586,6 +591,9 @@ export class SnowScene {
   private readonly segBuf: number[] = [];
   private readonly boxSeg = [0, 0, 0];
   private selLocked = false;
+  /** measuring new headings stops for this query past this time */
+  private measureBy = 0;
+  private measureLeft = false;
   private selPrev = "";
   private selPrevWebkit = "";
   private readonly onScreen: Surface[] = [];
@@ -1177,6 +1185,10 @@ export class SnowScene {
       cands.push({ el, left: r.left, top: r.top, right: r.right, bottom: r.bottom, d });
     }
     cands.sort((a, b) => a.d - b.d);
+    // New headings are measured glyph by glyph; a page full of them is
+    // spread over a few frames, nearest first.
+    this.measureBy = performance.now() + 2;
+    this.measureLeft = false;
     const out: Surface[] = [];
     const boxH = this.mobile ? 9 : 12;
     const clips = new Map<Element, DOMRect>();
@@ -1213,6 +1225,10 @@ export class SnowScene {
       this.addSurface(c.el, 0, left + sx, top + sy, right - left, boxH, seg, 0, out);
     }
     this.surfaces = out;
+    if (this.measureLeft) {
+      this.nextQuery = now + 40;
+      if (this.reduced) this.scheduleStatic(40);
+    }
   }
 
   /** Fixed and sticky things do not scroll with the page: no snow there. */
@@ -1250,6 +1266,10 @@ export class SnowScene {
     const sig = `${Math.round(c.right - c.left)}|${Math.round(c.bottom - c.top)}|${el.textContent}`;
     let memo = this.textMemo.get(el);
     if (!memo || memo.sig !== sig) {
+      if (performance.now() > this.measureBy) {
+        this.measureLeft = true;
+        return;
+      }
       memo = { sig, lines: this.measureLines(el, c.left, c.top) };
       this.textMemo.set(el, memo);
     }
@@ -1284,7 +1304,7 @@ export class SnowScene {
         segs[g + 2] -= top;
         key = (key * 31 + Math.round(segs[g]) * 7 + Math.round(segs[g + 1]) * 13 + Math.round(segs[g + 2] * 4)) | 0;
       }
-      this.addSurface(el, i, left + sx, top + sy, w, clamp(0.32 * line.fs, 4, 14), segs, key, out);
+      this.addSurface(el, i, left + sx, top + sy, w, clamp(0.28 * line.fs, 3.5, 14), segs, key, out);
     }
   }
 
@@ -1327,9 +1347,12 @@ export class SnowScene {
     return out;
   }
 
-  /** Every glyph of an element with its ink box, sorted into lines. */
+  /**
+   * Every glyph of an element with its ink box, sorted into lines. A long
+   * run of text (a headline) is taken a word at a time instead: cheaper,
+   * and at that length nobody looks at single letters.
+   */
   private lineBoxes(el: Element) {
-    const lines = this.lineBuf;
     const range = this.range;
     let n = 0;
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -1341,6 +1364,21 @@ export class SnowScene {
       const fs = parseFloat(cs.fontSize) || 16;
       const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
       const tt = cs.textTransform;
+      if (text.length > 36) {
+        const words = /\S+/g;
+        for (let m = words.exec(text); m; m = words.exec(text)) {
+          range.setStart(node, m.index);
+          range.setEnd(node, m.index + m[0].length);
+          const g = this.glyph(font, cased(m[0], tt), fs);
+          const rects = range.getClientRects();
+          for (let j = 0; j < rects.length; j++) {
+            const r = rects[j];
+            if (r.width < 1 || r.height < 1) continue;
+            n = this.addInk(n, r, fs, r.left, r.right, r.top + g[3] - g[2]);
+          }
+        }
+        continue;
+      }
       for (let i = 0; i < text.length; ) {
         const cp = text.codePointAt(i) ?? 32;
         const at = i;
@@ -1350,37 +1388,41 @@ export class SnowScene {
         range.setEnd(node, i);
         const r = range.getBoundingClientRect();
         if (r.width < 0.5 || r.height < 1) continue;
-        let ch = text.slice(at, i);
-        if (tt === "uppercase") ch = ch.toUpperCase();
-        else if (tt === "lowercase") ch = ch.toLowerCase();
-        const m = this.glyph(font, ch, fs);
+        const g = this.glyph(font, cased(text.slice(at, i), tt), fs);
         // a mark with no ink to speak of holds no snow
-        if (m[0] + m[1] < 1 || m[2] <= 0) continue;
-        let k = this.lineOf(r.top, r.bottom, n);
-        if (k < 0) {
-          if (!lines[n]) lines[n] = { top: 0, bottom: 0, fs: 0, ink: [] };
-          k = n++;
-          const L = lines[k];
-          L.top = r.top;
-          L.bottom = r.bottom;
-          L.fs = fs;
-          L.ink.length = 0;
-        } else {
-          const L = lines[k];
-          L.top = Math.min(L.top, r.top);
-          L.bottom = Math.max(L.bottom, r.bottom);
-          L.fs = Math.max(L.fs, fs);
-        }
-        lines[k].ink.push(r.left - m[0], r.left + m[1], r.top + m[3] - m[2]);
+        if (g[0] + g[1] < 1 || g[2] <= 0) continue;
+        n = this.addInk(n, r, fs, r.left - g[0], r.left + g[1], r.top + g[3] - g[2]);
       }
     }
     return n;
   }
 
+  /** File one inked box under the line it sits on (of the first n); returns the new n. */
+  private addInk(n: number, r: DOMRect, fs: number, left: number, right: number, top: number) {
+    const lines = this.lineBuf;
+    let k = this.lineOf(r.top, r.bottom, n);
+    if (k < 0) {
+      if (!lines[n]) lines[n] = { top: 0, bottom: 0, fs: 0, ink: [] };
+      k = n++;
+      const L = lines[k];
+      L.top = r.top;
+      L.bottom = r.bottom;
+      L.fs = fs;
+      L.ink.length = 0;
+    } else {
+      const L = lines[k];
+      L.top = Math.min(L.top, r.top);
+      L.bottom = Math.max(L.bottom, r.bottom);
+      L.fs = Math.max(L.fs, fs);
+    }
+    lines[k].ink.push(left, right, top);
+    return n;
+  }
+
   /**
-   * Ink extents of one glyph: left and right of its origin, its ascent and
-   * the font's ascent (the top of the text box). Without these metrics the
-   * glyph is taken to fill its box and top out at 0.16 em.
+   * Ink extents of a glyph (or a word): left and right of its origin, its
+   * ascent and the font's ascent (the top of the text box). Without these
+   * metrics it is taken to fill its box and top out at 0.16 em.
    */
   private glyph(font: string, ch: string, fs: number) {
     const key = font + "\u0001" + ch;
@@ -2563,22 +2605,15 @@ export class SnowScene {
       const runs = cap.runs;
       const ov = Math.min(2.5, 0.1 + cap.peak * 0.2);
       const fill = this.capGradient(cap.maxH);
-      const rim = Math.min(1, cap.peak / 4);
       for (let r = 0; r < runs.length; r += 2) {
         const a = runs[r];
         const b = runs[r + 1];
         if (h[a] + h[b] + h[(a + b) >> 1] < 0.6) continue;
         ctx.setTransform(d, 0, 0, d, s.sx * d, (s.sy + cap.base[a]) * d);
-        this.capPath(h, a, b, sp, ov, true);
+        this.capPath(h, a, b, sp, ov);
         ctx.globalAlpha = 1;
         ctx.fillStyle = fill;
         ctx.fill();
-        // soft light along the top
-        this.capPath(h, a, b, sp, ov, false);
-        ctx.globalAlpha = rim;
-        ctx.strokeStyle = "rgba(255,255,255,0.2)";
-        ctx.lineWidth = 3;
-        ctx.stroke();
         // a faint shadow line where the snow meets the edge
         ctx.strokeStyle = CAP_EDGE;
         ctx.lineWidth = 1;
@@ -2592,21 +2627,17 @@ export class SnowScene {
   }
 
   /**
-   * The outline of cap columns a..b: closed down to the base, or just the
-   * top. Closed, each end swells out by ov a third of the way up and tucks
-   * back in at the base, the way a pillow of snow sits on a ledge.
+   * The outline of cap columns a..b down to the base: each end swells out
+   * by ov a third of the way up and tucks back in at the base, the way a
+   * pillow of snow sits on a ledge.
    */
-  private capPath(h: Float32Array, a: number, b: number, sp: number, ov: number, closed: boolean) {
+  private capPath(h: Float32Array, a: number, b: number, sp: number, ov: number) {
     const ctx = this.ctx;
     ctx.beginPath();
     let px = a * sp;
     let py = -h[a];
-    if (closed) {
-      ctx.moveTo(px + 0.3, 0.9);
-      ctx.bezierCurveTo(px - ov * 1.4, 0.9 + (py - 0.9) * 0.3, px - ov * 1.1, py, px, py);
-    } else {
-      ctx.moveTo(px, py);
-    }
+    ctx.moveTo(px + 0.3, 0.9);
+    ctx.bezierCurveTo(px - ov * 1.4, 0.9 + (py - 0.9) * 0.3, px - ov * 1.1, py, px, py);
     for (let i = a + 1; i <= b; i++) {
       const x = i * sp;
       const y = -h[i];
@@ -2615,10 +2646,8 @@ export class SnowScene {
       py = y;
     }
     ctx.lineTo(px, py);
-    if (closed) {
-      ctx.bezierCurveTo(px + ov * 1.1, py, px + ov * 1.4, 0.9 + (py - 0.9) * 0.3, px - 0.3, 0.9);
-      ctx.closePath();
-    }
+    ctx.bezierCurveTo(px + ov * 1.1, py, px + ov * 1.4, 0.9 + (py - 0.9) * 0.3, px - 0.3, 0.9);
+    ctx.closePath();
   }
 
   private drawBall(x: number, y: number, r: number, rot: number) {
@@ -2790,18 +2819,18 @@ export class SnowScene {
         ctx.quadraticCurveTo(pts[k * 2], pts[k * 2 + 1], mx, my);
       }
       ctx.closePath();
-      ctx.globalAlpha = a * 0.95;
-      ctx.fillStyle = SPLAT_FILL;
+      // shaded like the ball it was, lit from the upper left
+      const g = ctx.createRadialGradient(s.x - r * 0.3, s.y - r * 0.38, r * 0.05, s.x, s.y, r * 1.2);
+      g.addColorStop(0, "#ffffff");
+      g.addColorStop(0.45, SPLAT_FILL);
+      g.addColorStop(0.8, "#dde6f2");
+      g.addColorStop(1, "#c9d6e8");
+      ctx.globalAlpha = a * 0.96;
+      ctx.fillStyle = g;
       ctx.fill();
       ctx.lineWidth = 1;
       ctx.strokeStyle = SPLAT_EDGE;
       ctx.stroke();
-      // the packed middle catches the light
-      ctx.globalAlpha = a * 0.8;
-      ctx.fillStyle = "#ffffff";
-      ctx.beginPath();
-      ctx.arc(s.x - r * 0.12, s.y - r * 0.18, r * 0.42, 0, TAU);
-      ctx.fill();
       ctx.globalAlpha = a * 0.95;
       ctx.fillStyle = SPLAT_FILL;
       for (let k = 0; k < s.nd; k++) {
