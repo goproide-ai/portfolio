@@ -64,11 +64,11 @@ export default function About() {
               고성찬
               <span className="block text-lg sm:text-xl md:text-2xl font-normal text-[#999] mt-2 tracking-normal">Sungchan Ko</span>
             </h1>
-            <p className="hidden md:block text-lg text-[#ccc] mt-6">산업디자이너 · 서울과학기술대학교 산업디자인학과 조교수</p>
+            <p className="hidden md:block text-lg text-[#ccc] mt-6">산업디자이너 · 서울과학기술대학교 산업디자인학과 교수</p>
           </div>
 
           <div className="col-span-2 md:col-span-1 md:col-start-2 space-y-5">
-            <p className="md:hidden text-base text-[#ccc]">산업디자이너 · 서울과학기술대학교 산업디자인학과 조교수</p>
+            <p className="md:hidden text-base text-[#ccc]">산업디자이너 · 서울과학기술대학교 산업디자인학과 교수</p>
             <p className="text-base md:text-lg text-[#ccc] leading-8 md:leading-9 max-w-[62ch]">
               삼성전자에서 16년간 로봇, AI, 가전 등 다양한 제품의 디자인을 담당했습니다.
               현재 서울과학기술대학교 산업디자인학과 교수로 재직하며 다음 세대의
@@ -93,20 +93,56 @@ export default function About() {
             </div>
           </Section>
 
-          <Section label="Experience" ko="경력">
+          <Section label="Professional Experience" ko="경력">
             <div className="grid sm:grid-cols-2 gap-6">
-              <Item title="서울과학기술대학교" meta="2026 –" sub="산업디자인학과 조교수" />
+              <Item title="서울과학기술대학교" meta="2026 –" sub="산업디자인학과 교수" />
               <Item title="삼성전자 삼성리서치" meta="2010 – 2026" sub="UXIL 제품 디자이너" />
             </div>
           </Section>
 
+          <Section label="Board Memberships" ko="학회 이사">
+            <Rows
+              items={[
+                { year: "", title: "한국디자인학회 기업분과 이사" },
+                { year: "", title: "디자인융복합학회 교육분과 이사" },
+                { year: "", title: "한국디자인혁신협회 AI분과 이사" },
+                { year: "", title: "한국디자인리서치학회 이사" },
+              ]}
+            />
+          </Section>
+
           <Section label="Specialization" ko="전문 분야">
             <div className="flex flex-wrap gap-2">
-              {["Product Design", "Design Engineering", "UX Design", "Exhibition Design", "AI Design"].map((s) => (
-                <span key={s} className="px-3.5 py-2 border border-[#2a2a2a] text-sm text-[#ccc]">
+              {["제품 디자인", "디자인 엔지니어링", "UX 디자인", "전시 디자인", "AI 디자인"].map((s) => (
+                <span key={s} className="px-3.5 py-2 border border-[#2a2a2a] text-[15px] text-[#ccc]">
                   {s}
                 </span>
               ))}
+            </div>
+          </Section>
+
+          <Section label="Exhibition Experience" ko="전시">
+            <Rows
+              items={[
+                { year: "CES 2022", title: "Samsung Research관 디자인 디렉터" },
+                { year: "CES 2021", title: "Air Pocket 디자인 디렉터" },
+                { year: "CES 2020", title: "GEMS 제품 디자이너" },
+                { year: "CES 2019", title: "Samsung Bot 제품 디자이너" },
+                { year: "CES 2018", title: "Samsung × Harman Cockpit 제품 디자이너" },
+              ]}
+            />
+          </Section>
+
+          <Section label="Patents" ko="특허 · 디자인권">
+            <div className="grid grid-cols-2 gap-3 md:gap-4">
+              <div className="p-5 md:p-6 border border-[#1a1a1a]">
+                <p className="text-4xl md:text-5xl font-light text-[#ededed] mb-3">11<span className="text-lg md:text-xl text-[#999] ml-1">건</span></p>
+                <p className="text-sm md:text-[15px] text-[#ccc] leading-6">기술 특허 — 롤러블폰 상품화 구조, 조리기기 등 대표 발의</p>
+              </div>
+              <div className="p-5 md:p-6 border border-[#1a1a1a]">
+                <p className="text-4xl md:text-5xl font-light text-[#ededed] mb-3">14<span className="text-lg md:text-xl text-[#999] ml-1">건</span></p>
+                <p className="text-sm md:text-[15px] text-[#ccc] leading-6">디자인권 — 자동차 디자인 2건 등 대표 창작자 등록</p>
+              </div>
             </div>
           </Section>
 
@@ -119,8 +155,9 @@ export default function About() {
                 { year: "2025", title: "삼성전자 대토론회 우수상" },
                 { year: "2025", title: "대전디자인어워드 금상" },
                 { year: "2025", title: "부산국제디자인어워드 은상" },
-                { year: "2024", title: "삼성전자 Best Design Awards, Experience 부문 대상" },
+                { year: "2024", title: "삼성전자 Best Design Awards 대상" },
                 { year: "2023", title: "삼성전자 대토론회 장려상" },
+                { year: "2022", title: "삼성전자 대토론회 최우수상" },
               ]}
             />
 
@@ -163,77 +200,34 @@ export default function About() {
             </div>
           </Section>
 
-          <Section label="CES Exhibition" ko="CES 전시">
-            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-              {[
-                { year: "CES 2022", role: "Samsung Research\nDesign Director" },
-                { year: "CES 2021", role: "Air Pocket\nDesign Director" },
-                { year: "CES 2020", role: "GEMS\nProduct Designer" },
-                { year: "CES 2019", role: "Samsung Bot\nProduct Designer" },
-                { year: "CES 2018", role: "Samsung × Harman\nCockpit Designer" },
-              ].map((c) => (
-                <div key={c.year} className="p-4 md:p-5 border border-[#1a1a1a]">
-                  <p className="font-mono text-[13px] text-[#a78bfa] mb-2">{c.year}</p>
-                  <p className="text-[15px] text-[#ccc] whitespace-pre-line leading-6">{c.role}</p>
-                </div>
-              ))}
-            </div>
-          </Section>
-
-          <Section label="Advisory" ko="자문 · 학회">
+          <Section label="Professional Service" ko="강연 · 발표">
             <Rows
               items={[
-                { year: "2026", title: "국무총리 자문위원 — 공공누리집 UI/UX 위원회 (정부24 · 코레일+ · 홈택스 개선)" },
+                { year: "2026", title: "유엔환경계획(UNEP) 강연" },
+                { year: "2026–2025", title: "산업통상부 Future Design Forum 강연" },
+                { year: "2026–2025", title: "서울대, KAIST, 홍익대, 국민대, 건국대, 한예종 등 AI 강연" },
+                { year: "2026", title: "한국포장학회 추계국제학술대회 기조 강연" },
+                { year: "2026", title: "한국감성과학회 춘계국제학술대회 기조 강연" },
+                { year: "2025", title: "한국기초조형학회 춘계국제학술대회 기조 강연" },
+                { year: "2024", title: "삼성전자 전사 디자이너 대상 AI 강연" },
+                { year: "2024", title: "서울디자인재단 디자인리더 네트워크, 4인의 디자인리더 대표 발제" },
+                { year: "2024", title: "DDP 디자인론칭페어 멘토링/강연" },
+              ]}
+            />
+          </Section>
+
+          <Section label="Jury & Mentoring Experience" ko="자문 · 심사 · 멘토링">
+            <Rows
+              items={[
+                { year: "2026", title: "국무총리 자문위원 (공공누리집 UI/UX 위원회)" },
                 { year: "2026", title: "행정안전부 범정부 UX/UI 혁신단 자문위원" },
                 { year: "2026", title: "서울시 서초구 공공디자인 자문위원" },
-                { year: "2025", title: "산업통상부 산업기술기획평가원 기획위원" },
-                { year: "", title: "한국디자인학회 기업분과 이사" },
-                { year: "", title: "디자인융복합학회 교육분과 이사" },
-                { year: "", title: "한국디자인혁신협회 AI 분과위원장" },
-                { year: "", title: "한국디자인리서치학회 이사" },
-              ]}
-            />
-          </Section>
-
-          <Section label="Patents & Design Rights" ko="특허 · 디자인권">
-            <div className="grid grid-cols-2 gap-3 md:gap-4">
-              <div className="p-5 md:p-6 border border-[#1a1a1a]">
-                <p className="text-4xl md:text-5xl font-light text-[#ededed] mb-3">11</p>
-                <p className="text-sm md:text-[15px] text-[#ccc] leading-6">기술 특허 — 롤러블폰 상품화 구조, 조리기기 등 대표 발의</p>
-              </div>
-              <div className="p-5 md:p-6 border border-[#1a1a1a]">
-                <p className="text-4xl md:text-5xl font-light text-[#ededed] mb-3">14</p>
-                <p className="text-sm md:text-[15px] text-[#ccc] leading-6">디자인권 — 자동차 디자인 2건 등 대표 창작자 등록</p>
-              </div>
-            </div>
-          </Section>
-
-          <Section label="Talks" ko="강연 · 발표">
-            <Rows
-              items={[
-                { year: "2025–26", title: "Future Design Forum 강연" },
-                { year: "2026", title: "한국감성과학회 춘계국제학술대회 기조강연" },
-                { year: "2025", title: "서울대, KAIST, 홍익대, 국민대, 건국대, 한예종, KDM+ 등 AI Workshop 진행" },
-                { year: "2025", title: "한국기초조형학회 춘계국제학술대회 기조 강연" },
-                { year: "2024", title: "삼성전자 전사 디자이너 대상 AI 특별 강연" },
-                { year: "2024", title: "디자인융복합학회 가을 국제학술대회 주제 강연" },
-                { year: "2024", title: "서울디자인재단 디자인리더 네트워크, 4인의 디자인리더 제품&AI 부문 대표 발제" },
-                { year: "2024", title: "DDP 디자인론칭페어 멘토링, 특별 강연" },
-              ]}
-            />
-          </Section>
-
-          <Section label="Jury & Mentoring" ko="심사 · 멘토링">
-            <Rows
-              items={[
-                { year: "2026", title: "광주 코리아디자인멤버십+ 7기 신입 선발 심사위원" },
-                { year: "2025", title: "서울·인천 코리아디자인멤버십+ 6기 신입 선발 심사위원" },
-                { year: "2023–25", title: "삼성디자인멤버십 Intensive course 제품디자인 튜터" },
-                { year: "2023–25", title: "삼성디자인멤버십 M.E.P 제품디자인 멘토" },
+                { year: "2026–2025", title: "산업통상부 정부 R&D 과제 기획/선정위원" },
+                { year: "2026–2025", title: "KDM+ 신입 채용 심사위원" },
+                { year: "2025–2023", title: "삼성디자인멤버십 제품디자인 튜터" },
                 { year: "2024", title: "삼성디자인멤버십 33기 신입 채용 심사위원" },
                 { year: "2024", title: "삼성전자 하반기 디자인 신입 채용 심사위원" },
                 { year: "2024", title: "DDP 디자인론칭페어 베스트디자인 제품디자인 심사위원" },
-                { year: "2024", title: "서울특별시 중소기업산업디자인개발지원사업 제품디자인 심사위원" },
               ]}
             />
           </Section>
@@ -311,9 +305,9 @@ function Rows({ items }: { items: { year: string; title: string }[] }) {
   return (
     <ul>
       {items.map((a, i) => (
-        <li key={i} className="grid grid-cols-[4.5rem_1fr] md:grid-cols-[5.5rem_1fr] gap-3 py-3 border-b border-[#1a1a1a] last:border-b-0">
-          <span className="font-mono text-[13px] text-[#999] pt-0.5">{a.year}</span>
-          <p className="text-[15px] md:text-base text-[#ededed] leading-7">{a.title}</p>
+        <li key={i} className="grid grid-cols-[5.25rem_1fr] md:grid-cols-[6.5rem_1fr] gap-3 py-3 border-b border-[#1a1a1a] last:border-b-0">
+          {a.year && <span className="font-mono text-[13px] text-[#999] pt-0.5">{a.year}</span>}
+          <p className={`text-[15px] md:text-base text-[#ededed] leading-7 ${a.year ? "" : "col-span-2"}`}>{a.title}</p>
         </li>
       ))}
     </ul>

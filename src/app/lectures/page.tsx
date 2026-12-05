@@ -214,7 +214,7 @@ export default function Lectures() {
           <div className="flex items-center gap-4 mt-8">
             <div>
               <p className="text-sm text-[#ccc] font-medium">Sungchan Ko</p>
-              <p className="text-[13px] text-[#8a8a8a]">Assistant Professor, Seoul National University of Science and Technology</p>
+              <p className="text-[13px] text-[#8a8a8a]">Professor, Seoul National University of Science and Technology</p>
             </div>
           </div>
         </div>

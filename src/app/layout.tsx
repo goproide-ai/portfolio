@@ -17,7 +17,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Sungchan Ko | Industrial Designer & AI Design Researcher",
   description:
-    "Portfolio of Sungchan Ko - Industrial Designer, Assistant Professor at Seoul National University of Science and Technology. Former Samsung Electronics designer specializing in product design and AI-driven design processes.",
+    "Portfolio of Sungchan Ko - Industrial Designer, Professor at Seoul National University of Science and Technology. Former Samsung Electronics designer specializing in product design and AI-driven design processes.",
 };
 
 export default function RootLayout({
