@@ -41,10 +41,14 @@ export default function AboutParticles() {
           lens: 1,
           sigma: 2,
           sharpen: 1,
-          parts: async ({ w, h, mobile }) => {
-            const img = await loadImage(optimizedSrc("/pptx/profile_dark.jpg", 750));
+          parts: async ({ w, h, mobile, light }) => {
+            // Light particles trace the bright face of the dark photo; dark
+            // ink on the white theme traces the dark features of the photo
+            // on white instead (the same photo the page shows), so the
+            // portrait never turns into a negative.
+            const img = await loadImage(optimizedSrc(light ? "/pptx/profile_white.jpg" : "/pptx/profile_dark.jpg", 750));
             const box = aspectBox(stageBox(w, h, mobile, { left: 0.5, top: 0.09, bottom: 0.02 }), img.naturalWidth / img.naturalHeight);
-            return [maskPart(imageMask(img, box, { fit: "contain", edge: 1, fill: 0.75, floor: 0.1, gamma: 0.6 }, 0.5), 1, 1, 0.74)];
+            return [maskPart(imageMask(img, box, { fit: "contain", edge: 1, fill: 0.75, floor: 0.1, gamma: 0.6, invert: light }, 0.5), 1, 1, 0.74)];
           },
         },
         {

@@ -34,20 +34,47 @@ function lerp(a: number, b: number, t: number) {
   return a + (b - a) * t;
 }
 
+/** Luminance and alpha of a computed rgb()/rgba() colour. */
+function rgbaOf(css: string): { lum: number; a: number } | null {
+  const m = css.match(/[\d.]+/g);
+  if (!m || m.length < 3) return null;
+  const [r, g, b] = m.slice(0, 3).map(Number);
+  return { lum: (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255, a: m.length >= 4 ? parseFloat(m[3]) : 1 };
+}
+
+/**
+ * Average luminance of the opaque stops of a CSS gradient background (the
+ * microsite's hero is a light radial gradient over the dark page). Mostly
+ * transparent gradients are overlays and say nothing about the background.
+ */
+function gradientLuminance(image: string): number | null {
+  if (!image.includes("gradient(")) return null;
+  const stops = image.match(/rgba?\([^)]*\)/g);
+  if (!stops) return null;
+  let sum = 0;
+  let n = 0;
+  for (const s of stops) {
+    const c = rgbaOf(s);
+    if (c && c.a > 0.5) {
+      sum += c.lum;
+      n++;
+    }
+  }
+  return n > 0 && n * 2 >= stops.length ? sum / n : null;
+}
+
 /** Relative luminance (0..1) of the first opaque background at the centre of the frame. */
 function centreLuminance(doc: Document): number | null {
   const win = doc.defaultView;
   if (!win) return null;
   let el: Element | null = doc.elementFromPoint(win.innerWidth / 2, win.innerHeight / 2);
   while (el) {
-    const m = win.getComputedStyle(el).backgroundColor.match(/[\d.]+/g);
-    if (m && m.length >= 3) {
-      const a = m.length >= 4 ? parseFloat(m[3]) : 1;
-      if (a > 0.5) {
-        const [r, g, b] = m.slice(0, 3).map(Number);
-        return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-      }
-    }
+    const cs = win.getComputedStyle(el);
+    // A background image paints over the background colour.
+    const g = gradientLuminance(cs.backgroundImage);
+    if (g !== null) return g;
+    const c = rgbaOf(cs.backgroundColor);
+    if (c && c.a > 0.5) return c.lum;
     el = el.parentElement;
   }
   return null;
@@ -186,17 +213,20 @@ export default function SleevParticles({ frameRef }: Props) {
         f.ink(ink);
 
         // Arm target: the cursor while it is around, otherwise a calm idle
-        // reach; "assist" lifts slowly, "move" swings.
+        // reach; "assist" lifts slowly, "move" swings. With reduced motion
+        // the arm holds one still pose per scene (phase 0) and ignores the
+        // cursor.
         const m = f.mouse;
         const { sx, sy, l1, l2, l3 } = geo;
-        elbowPhase += f.dt;
+        if (!f.reduced) elbowPhase += f.dt;
+        else elbowPhase = 0;
         let gx: number;
         let gy: number;
         if (scene === 3) {
           const a = lerp(0.3, 0.9, 0.5 + 0.5 * Math.sin(elbowPhase * 1.6)) * Math.PI;
           gx = sx + Math.cos(a) * (l1 + l2) * 0.9;
           gy = sy + Math.sin(a) * (l1 + l2) * 0.9;
-        } else if (m.present && m.idle < 4) {
+        } else if (m.present && m.idle < 4 && !f.reduced) {
           gx = m.x;
           gy = m.y;
         } else if (scene === 2) {
@@ -207,7 +237,7 @@ export default function SleevParticles({ frameRef }: Props) {
           gx = sx - (l1 + l2) * 0.38 + Math.sin(elbowPhase * 0.7) * 18;
           gy = sy + (l1 + l2) * 0.72 + Math.cos(elbowPhase * 0.5) * 12;
         }
-        if (!started) {
+        if (!started || f.reduced) {
           started = true;
           tx = gx;
           ty = gy;

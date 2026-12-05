@@ -159,7 +159,7 @@ export default function News() {
 
       <div className="relative z-10 py-20 px-6">
         <div className="max-w-6xl mx-auto">
-          <div className="mb-16">
+          <div className="mb-16" data-pnews-head>
             <p className="font-mono text-xs tracking-[0.3em] text-[#8B5CF6] uppercase mb-4">Press & Media</p>
             <h1 className="text-4xl md:text-5xl font-light tracking-tight gradient-text mb-4">News</h1>
             <p className="text-base text-[#ccc] max-w-lg leading-8">
@@ -170,7 +170,7 @@ export default function News() {
           {/* Featured */}
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6 mb-16">
             {featured.map((n) => (
-              <div key={n.id} data-pnews data-ptitle={n.title} data-city={n.city} className="grid">
+              <div key={n.id} data-pnews="featured" data-ptitle={n.title} data-city={n.city} className="grid">
                 <FeaturedNewsCard {...n} />
               </div>
             ))}
@@ -178,7 +178,9 @@ export default function News() {
 
           {/* Other */}
           <h2 className="font-mono text-xs tracking-[0.3em] text-[#38BDF8] uppercase mb-6">More Coverage</h2>
-          <div className="space-y-px">
+          {/* Wide screens: the list keeps to the left column; the particle
+              headline and map live in the right one. */}
+          <div className="space-y-px min-[900px]:max-w-[54%]">
             {others.map((n, i) => (
               <Link
                 key={i}

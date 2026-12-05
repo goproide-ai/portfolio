@@ -25,6 +25,10 @@ export default function ContactParticles() {
     let ghosted = "";
     let wanted = -1;
     let since = 0;
+    // Only a mouse (or trackpad) resting on the page may hand the address
+    // to the particles: on touch screens and for keyboard visitors the real
+    // text stays visible, since they cannot see it by hovering.
+    const finePointer = matchMedia("(hover: hover) and (pointer: fine)");
 
     const unregister = api.register({
       key: "contact",
@@ -55,7 +59,9 @@ export default function ContactParticles() {
             // screens break it after the "@" so the letters stay large
             // enough to read in particles.
             const btn = document.querySelector("[data-pemail]")?.getBoundingClientRect();
-            const cy = btn ? btn.top + btn.height / 2 : h * 0.45;
+            // (The event view has no address to spell.)
+            if (!btn) return [];
+            const cy = btn.top + btn.height / 2;
             const split = w < 700;
             const bh = split ? Math.min(h * 0.24, w * 0.3) : Math.min(h * 0.2, w * 0.075);
             const box = { x: w * 0.04, y: cy - bh / 2 + window.scrollY, w: w * 0.92, h: bh };
@@ -72,7 +78,8 @@ export default function ContactParticles() {
       onFrame: (f) => {
         const m = f.mouse;
         const idleGather = m.present ? m.idle > 2.2 : f.t > 1.6;
-        const want = hoverEmail || idleGather ? 1 : 0;
+        const hasEmail = !!document.querySelector("[data-pemail]");
+        const want = hasEmail && (hoverEmail || idleGather) ? 1 : 0;
         f.setScene(want);
         if (want !== wanted) {
           wanted = want;
@@ -81,7 +88,8 @@ export default function ContactParticles() {
         // Once the particles have mostly spelled the address, the real
         // (small) one fades out beneath them; it is still there to click and
         // copy, and returns the moment the particles leave.
-        const ghost = f.ready && want === 1 && f.t - since > 1.1 && !f.reduced ? "1" : "0";
+        const resting = finePointer.matches && m.present && !m.touch;
+        const ghost = f.ready && want === 1 && resting && f.t - since > 1.1 && !f.reduced ? "1" : "0";
         if (ghost !== ghosted) {
           ghosted = ghost;
           document.querySelectorAll<HTMLElement>("[data-pemail]").forEach((el) => (el.dataset.pghost = ghost));

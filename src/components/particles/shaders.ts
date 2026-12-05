@@ -244,7 +244,9 @@ void main() {
 
   float rs = 1.0 - exp(-dt * 5.0);
   if (uTeleport > 0.5) {
-    if (w > 0.05) p = target;
+    // Loose particles get a fixed spot of their own: with no flow they would
+    // otherwise stay frozen in the outline of the shape they just left.
+    p = w > 0.05 ? target : aSeed.yz * uView;
     v = vec2(0.0);
     visVel = vec2(0.0);
     rs = 1.0;

@@ -157,6 +157,8 @@ html.theme-white [class~="bg-[#0a0a0a]"] { background-color: #f5f5f5 !important;
 html.theme-white [class~="bg-[#111]"] { background-color: #eee !important; }
 html.theme-white [class~="bg-[#000]"] { background-color: #e8e8e8 !important; }
 html.theme-white [class~="hover:bg-[#111]"]:hover { background-color: #e8e8e8 !important; }
+/* Translucent row highlight (particle shapes sit behind these rows) */
+html.theme-white [class~="hover:bg-white/[0.035]"]:hover { background-color: rgb(0 0 0 / 0.05) !important; }
 
 /* Works image containers keep dark backgrounds */
 html.theme-white .works-grid [class*="bg-[#000]"] { background-color: #000 !important; }
@@ -204,7 +206,7 @@ html.theme-white canvas:not(.particle-hero):not(.particle-canvas) { opacity: 0.6
 /* Text the particles are currently drawing (e.g. the contact email) fades
    out underneath so the two never fight; it stays in place for copy/click. */
 [data-pghost] { transition: color 0.6s ease !important; }
-:root [data-pghost="1"][data-pghost] { color: transparent !important; }
+:root [data-pghost="1"][data-pghost]:not(:focus-visible) { color: transparent !important; }
 
 /* About page photo area stays dark */
 

@@ -74,7 +74,7 @@ export default function AIDesign() {
                 { year: "2024", title: "삼성전자 하반기 디자인 신입 채용 심사위원" },
                 { year: "2024", title: "DDP 디자인론칭페어 베스트디자인 제품디자인 심사위원" },
               ].map((l, i) => (
-                <div key={i} className="flex items-baseline gap-4 md:gap-6 py-4 border-b border-[#1a1a1a] group hover:bg-[#111] px-2 md:px-4 transition-colors">
+                <div key={i} className="flex items-baseline gap-4 md:gap-6 py-4 border-b border-[#1a1a1a] group hover:bg-white/[0.035] px-2 md:px-4 transition-colors">
                   <span className="font-mono text-[13px] text-[#999] w-[5.25rem] md:w-24 shrink-0">{l.year}</span>
                   <p className="text-[15px] md:text-base text-[#ededed] leading-7">{l.title}</p>
                 </div>
@@ -110,7 +110,7 @@ export default function AIDesign() {
                 { year: "2024", title: "대전디자인진흥원 생성형 AI 교육 강사" },
                 { year: "2024", title: "건국대학교 산업디자인학과 Generative AI Design 워크숍" },
               ].map((l, i) => (
-                <div key={i} className="flex items-baseline gap-4 md:gap-6 py-4 border-b border-[#1a1a1a] group hover:bg-[#111] px-2 md:px-4 transition-colors">
+                <div key={i} className="flex items-baseline gap-4 md:gap-6 py-4 border-b border-[#1a1a1a] group hover:bg-white/[0.035] px-2 md:px-4 transition-colors">
                   <span className="font-mono text-[13px] text-[#999] w-[5.25rem] md:w-24 shrink-0">{l.year}</span>
                   <p className="text-[15px] md:text-base text-[#ededed] leading-7">{l.title}</p>
                 </div>
@@ -126,7 +126,7 @@ export default function AIDesign() {
             <div className="grid sm:grid-cols-2 gap-6">
               {recentLectures.map((l) => (
                 <div key={l.title} className="group relative overflow-hidden border border-[#1a1a1a] hover:border-[#8B5CF6]/40 transition-colors">
-                  <div className="relative aspect-[3/4] w-full overflow-hidden">
+                  <div data-popaque className="relative aspect-[3/4] w-full overflow-hidden">
                     {l.img ? (
                       <Image
                         src={l.img}

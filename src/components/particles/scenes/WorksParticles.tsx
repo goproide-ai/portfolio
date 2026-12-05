@@ -10,7 +10,24 @@
 
 import { useEffect } from "react";
 import { useParticleApi } from "../ParticleProvider";
-import { domImagesMask, maskPart, type Part } from "../shapes";
+import { domImagesMask, drawMask, maskPart, type Mask, type Part } from "../shapes";
+
+const WEIGHTS = { edge: 1, fill: 0.22, floor: 0.12, gamma: 0.55 };
+
+function photosLoaded(box: Element) {
+  return Array.from(box.querySelectorAll("img")).every((im) => im.complete && im.naturalWidth > 0);
+}
+
+/** Stand-in while a card's photo is still lazy: a faint frame (page px). */
+function frameMask(box: Element): Mask | null {
+  const r = box.getBoundingClientRect();
+  if (r.width < 2 || r.height < 2) return null;
+  return drawMask({ x: r.left + window.scrollX, y: r.top + window.scrollY, w: r.width, h: r.height }, (ctx, w, h) => {
+    ctx.strokeStyle = "rgb(150, 80, 0)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+  }, 0.5);
+}
 
 export default function WorksParticles() {
   const api = useParticleApi();
@@ -30,6 +47,12 @@ export default function WorksParticles() {
     document.documentElement.addEventListener("pointerleave", leave, { passive: true });
     let scanT = 0;
     let last = -1;
+    // The card photos load lazily. Reading one before the page has it would
+    // mean downloading a second copy, so such a card starts as a frame and
+    // its silhouette is swapped in (same particles) once the page's own
+    // image has arrived.
+    let build = 0;
+    const swaps: Array<{ build: number; part: number; group: number; m: Mask }> = [];
 
     const unregister = api.register({
       key: "works",
@@ -54,23 +77,45 @@ export default function WorksParticles() {
           sigma: 0,
           sharpen: 0,
           parts: async () => {
+            const id = ++build;
+            swaps.length = 0;
             const list = cards();
             const share = Math.min(0.12, 0.86 / Math.max(1, list.length));
+            const boxes = list.map((c) => c.querySelector("[data-pwork-img]") ?? c);
             const masks = await Promise.all(
-              list.map((c) => {
-                const box = c.querySelector("[data-pwork-img]") ?? c;
-                return domImagesMask(box, "page", { edge: 1, fill: 0.22, floor: 0.12, gamma: 0.55 }, 0.5).catch(() => null);
-              })
+              boxes.map((box) => (photosLoaded(box) ? domImagesMask(box, "page", WEIGHTS, 0.5).catch(() => null) : Promise.resolve(frameMask(box))))
             );
+            if (id !== build) return [];
             const parts: Part[] = [];
             masks.forEach((m, i) => {
-              if (m) parts.push(maskPart(m, 2, Number(list[i].dataset.pwork) + 1, share));
+              if (!m) return;
+              const group = Number(list[i].dataset.pwork) + 1;
+              const part = parts.length;
+              parts.push(maskPart(m, 2, group, share));
+              const box = boxes[i];
+              const waiting = Array.from(box.querySelectorAll("img")).filter((im) => !(im.complete && im.naturalWidth > 0));
+              if (!waiting.length) return;
+              let left = waiting.length;
+              const arrived = () => {
+                if (--left > 0 || id !== build) return;
+                domImagesMask(box, "page", WEIGHTS, 0.5)
+                  .then((real) => {
+                    if (real && id === build) swaps.push({ build: id, part, group, m: real });
+                  })
+                  .catch(() => {});
+              };
+              waiting.forEach((im) => im.addEventListener("load", arrived, { once: true }));
             });
             return parts;
           },
         },
       ],
       onFrame: (f) => {
+        // (Only into a finished build: the part indices belong to it.)
+        while (f.ready && swaps.length) {
+          const s = swaps.shift();
+          if (s && s.build === build) f.replace(0, s.part, maskPart(s.m, 2, s.group, 0));
+        }
         const list = cards();
         let active = hover;
         if (active < 0 && f.mobile) {

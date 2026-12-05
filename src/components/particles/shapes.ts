@@ -147,6 +147,49 @@ export function fontOf(el: Element) {
   return { font: `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`, size: parseFloat(cs.fontSize) };
 }
 
+/** The CSS font shorthands an element's visible text is set in. */
+function textFonts(el: Element) {
+  const fonts = new Set<string>();
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const p = n.parentElement;
+    if (!p || !(n.textContent ?? "").trim()) continue;
+    const cs = getComputedStyle(p);
+    fonts.add(`${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`);
+  }
+  return Array.from(fonts);
+}
+
+/** True when every face an element's text needs has loaded. */
+export function fontsLoaded(el: Element) {
+  if (!document.fonts?.check) return true;
+  const text = el.textContent ?? "";
+  return textFonts(el).every((f) => {
+    try {
+      return document.fonts.check(f, text);
+    } catch {
+      return true;
+    }
+  });
+}
+
+/**
+ * Wait (up to `timeout` ms) for the faces an element's text uses, so a mask
+ * of it is drawn in the real font rather than a fallback. Resolves to
+ * whether they all arrived in time.
+ */
+export async function fontsFor(el: Element, timeout = 3000): Promise<boolean> {
+  if (!document.fonts?.load) return true;
+  const text = el.textContent ?? "";
+  let timer = 0;
+  await Promise.race([
+    Promise.all(textFonts(el).map((f) => document.fonts.load(f, text).catch(() => []))),
+    new Promise<void>((done) => (timer = window.setTimeout(done, timeout))),
+  ]);
+  window.clearTimeout(timer);
+  return fontsLoaded(el);
+}
+
 /**
  * Rasterise the text of a live element exactly where the browser lays it out
  * (per character, so wrapping, letter-spacing and mixed spans all match).
@@ -156,13 +199,26 @@ export function elementTextMask(
   coords: "page" | "viewport",
   opts: { pad?: number; res?: number; stroke?: number } = {}
 ): Mask | null {
-  const r = el.getBoundingClientRect();
-  if (r.width < 1 || r.height < 1) return null;
+  const er = el.getBoundingClientRect();
+  if (er.width < 1 || er.height < 1) return null;
+  // Unwrappable text can overflow its element (a long name on a narrow
+  // phone): cover the text itself as well, or the overflow is clipped.
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const tr = range.getBoundingClientRect();
+  const has = tr.width > 0 && tr.height > 0;
+  const left = has ? Math.min(er.left, tr.left) : er.left;
+  const top = has ? Math.min(er.top, tr.top) : er.top;
+  const r = {
+    left,
+    top,
+    width: (has ? Math.max(er.right, tr.right) : er.right) - left,
+    height: (has ? Math.max(er.bottom, tr.bottom) : er.bottom) - top,
+  };
   const pad = opts.pad ?? 8;
   const sx = coords === "page" ? window.scrollX : 0;
   const sy = coords === "page" ? window.scrollY : 0;
   const box = { x: r.left - pad + sx, y: r.top - pad + sy, w: r.width + pad * 2, h: r.height + pad * 2 };
-  const range = document.createRange();
   return drawMask(
     box,
     (ctx) => {
@@ -438,9 +494,9 @@ export async function domImagesMask(container: Element, coords: "page" | "viewpo
   const r2 = container.getBoundingClientRect();
   const w = Math.max(2, Math.ceil(r2.width * res));
   const h = Math.max(2, Math.ceil(r2.height * res));
+  // Left transparent: weights scale with alpha, so letterbox margins carry
+  // no weight (a black fill would become the heaviest area when inverted).
   const { ctx } = makeCanvas(w, h);
-  ctx.fillStyle = "#000";
-  ctx.fillRect(0, 0, w, h);
   for (const item of loaded) {
     if (!item) continue;
     const { el, img } = item;
@@ -631,6 +687,111 @@ export function networkMasks(box: Box, layers = [4, 7, 7, 5, 3]): { nodes: Mask;
     }
   });
   return { nodes, edges };
+}
+
+/**
+ * A lecture seen from the back of the hall: a projection screen with an
+ * "AI" slide, the speaker at a lectern, and curved rows of the audience
+ * (heads and shoulders, nearest row largest). Drawn on a 100 x 110 grid
+ * centred in the box. Separate masks so each can glow on its own.
+ */
+export function lectureMasks(box: Box, rows = 4): { screen: Mask; slide: Mask; speaker: Mask; audience: Mask[] } {
+  const frame = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+    const s = Math.min(w / 100, h / 110);
+    ctx.translate(w / 2, h / 2);
+    ctx.scale(s, s);
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+  };
+  const screen = drawMask(box, (ctx, w, h) => {
+    frame(ctx, w, h);
+    // Faint projector beam from the back of the hall.
+    ctx.beginPath();
+    ctx.moveTo(-4, 55);
+    ctx.lineTo(-40, -11);
+    ctx.lineTo(40, -11);
+    ctx.lineTo(4, 55);
+    ctx.closePath();
+    ctx.fillStyle = "rgb(80, 22, 0)";
+    ctx.fill();
+    // Screen: dim surface, bright frame, two hanging wires.
+    ctx.beginPath();
+    ctx.roundRect(-42, -53, 84, 42, 1.5);
+    ctx.fillStyle = "rgb(95, 42, 0)";
+    ctx.fill();
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.strokeStyle = "rgb(150, 90, 0)";
+    ctx.lineWidth = 0.7;
+    for (const x of [-30, 30]) {
+      ctx.beginPath();
+      ctx.moveTo(x, -53);
+      ctx.lineTo(x, -55);
+      ctx.stroke();
+    }
+  });
+  const slide = drawMask(box, (ctx, w, h) => {
+    frame(ctx, w, h);
+    ctx.fillStyle = "#fff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `800 25px ${SANS}`;
+    ctx.fillText("AI", 0, -32);
+  });
+  const speaker = drawMask(box, (ctx, w, h) => {
+    frame(ctx, w, h);
+    // Head and shoulders behind a lectern, stage right, clear of the
+    // screen's corner and of the front row.
+    ctx.fillStyle = "rgb(235, 150, 0)";
+    ctx.beginPath();
+    ctx.arc(40, -2.5, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgb(170, 90, 0)";
+    ctx.beginPath();
+    ctx.ellipse(40, 4.6, 5.4, 3.8, 0, Math.PI, 0);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(33.5, 4.5);
+    ctx.lineTo(46.5, 4.5);
+    ctx.lineTo(45, 15);
+    ctx.lineTo(35, 15);
+    ctx.closePath();
+    ctx.fillStyle = "rgb(120, 60, 0)";
+    ctx.fill();
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+  });
+  const audience: Mask[] = [];
+  for (let k = 0; k < rows; k++) {
+    audience.push(
+      drawMask(box, (ctx, w, h) => {
+        frame(ctx, w, h);
+        const y0 = 21 + k * 10.5;
+        const r = 2 + k * 0.45;
+        const n = 10 + k;
+        const half = 32 + k * 5;
+        const curve = 3 + k;
+        const step = (half * 2) / n;
+        for (let i = 0; i < n; i++) {
+          // Staggered seats; the rows bend round towards the stage.
+          const x = -half + step * (i + (k % 2 ? 0.25 : 0.75));
+          const u = x / half;
+          const y = y0 - curve * u * u;
+          ctx.fillStyle = "rgb(140, 70, 0)";
+          ctx.beginPath();
+          ctx.ellipse(x, y + r * 1.9, r * 1.6, r * 1.15, 0, Math.PI, 0);
+          ctx.fill();
+          ctx.fillStyle = "rgb(235, 150, 0)";
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }, 0.5)
+    );
+  }
+  return { screen, slide, speaker, audience };
 }
 
 /** Horizontal timeline 2010 -> 2026 with ticks, a highlighted span and labels. */

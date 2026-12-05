@@ -27,6 +27,8 @@ export interface BuildCtx {
   h: number;
   count: number;
   mobile: boolean;
+  /** the site is in the white theme (particles render as dark ink) */
+  light: boolean;
 }
 
 export interface SceneDef extends Partial<SceneParams> {
@@ -483,6 +485,7 @@ export class ParticleStage {
   private modeFade = 1;
   private textMo: MutationObserver | null = null;
   private ghostMo: MutationObserver | null = null;
+  private motionQuery: MediaQueryList;
 
   constructor(readonly canvas: HTMLCanvasElement, readonly netCanvas: HTMLCanvasElement) {
     this.net = new NetLayer(netCanvas);
@@ -494,7 +497,8 @@ export class ParticleStage {
     const q = new URLSearchParams(location.search).get("particles");
     this.forced = q;
     this.mobile = matchMedia("(pointer: coarse)").matches || window.innerWidth < 768;
-    this.reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
+    this.reduced = this.motionQuery.matches;
     this.tier = this.pickTier();
     this.count = TIERS[this.tier];
     this.light = document.documentElement.classList.contains("theme-white");
@@ -638,6 +642,15 @@ export class ParticleStage {
       this.rawMouse.inside = false;
     }) as EventListener, passive);
     this.on(window, "resize", (() => this.onResize()) as EventListener, passive);
+    // The visit outlives a settings change (the stage is never re-created on
+    // client navigation), so follow the reduced-motion preference live.
+    this.on(this.motionQuery, "change", (() => {
+      this.reduced = this.motionQuery.matches;
+      this.flashStart = -99;
+      this.sweep.start = -99;
+      this.stop();
+      this.start();
+    }) as EventListener);
     this.on(document, "visibilitychange", (() => {
       if (document.hidden) this.stop();
       else this.start();
@@ -679,7 +692,12 @@ export class ParticleStage {
     this.mo = new MutationObserver(() => {
       const light = document.documentElement.classList.contains("theme-white");
       // The frame loop fades the particles out, switches mode, fades in.
-      if (light !== this.light) this.light = light;
+      // Scenes may pick theme-specific sources (dark ink needs a light
+      // photo), so rebuild while the layer is faded out.
+      if (light !== this.light) {
+        this.light = light;
+        this.scheduleRebuild(60);
+      }
     });
     this.mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
   }
@@ -856,15 +874,35 @@ export class ParticleStage {
     };
     if (!tryAttach()) {
       let tries = 0;
+      let watched: HTMLIFrameElement | null = null;
+      const unwatch = () => watched?.removeEventListener("load", late);
+      const attached = () => {
+        window.clearInterval(iv);
+        unwatch();
+        // Scenes that read the frame document were built without it.
+        this.scheduleRebuild(0);
+      };
+      // A slow page can take longer than the polling; its load still counts.
+      const late = () => {
+        if (this.cfg.frame === getFrame && !this.frameWin && tryAttach()) attached();
+      };
       const iv = window.setInterval(() => {
-        if (this.cfg.frame !== getFrame || tries++ > 80) window.clearInterval(iv);
-        else if (tryAttach()) {
+        if (this.cfg.frame !== getFrame) {
           window.clearInterval(iv);
-          // Scenes that read the frame document were built without it.
-          this.scheduleRebuild(0);
+          unwatch();
+          return;
         }
+        if (!watched) {
+          watched = getFrame();
+          watched?.addEventListener("load", late);
+        }
+        if (tryAttach()) attached();
+        else if (tries++ > 80) window.clearInterval(iv);
       }, 150);
-      this.detachFrame = () => window.clearInterval(iv);
+      this.detachFrame = () => {
+        window.clearInterval(iv);
+        unwatch();
+      };
     }
   }
 
@@ -880,7 +918,7 @@ export class ParticleStage {
     const token = ++this.buildToken;
     const cfg = this.cfg;
     const texels = TEX_W * gl.rowsPerScene;
-    const ctx: BuildCtx = { w: this.w, h: this.h, count: this.count, mobile: this.mobile };
+    const ctx: BuildCtx = { w: this.w, h: this.h, count: this.count, mobile: this.mobile, light: this.light };
     this.lastSize.docH = document.documentElement.scrollHeight;
     if (!cfg.scenes.length) {
       if (token !== this.buildToken) return;
@@ -1046,7 +1084,8 @@ export class ParticleStage {
         this.click(x, y);
       },
       scan: (x: number, width: number, strength: number) => {
-        this.scanU = [x, Math.max(1, width), strength, 0];
+        // A sweeping bar is motion: none with reduced motion.
+        if (!this.reduced) this.scanU = [x, Math.max(1, width), strength, 0];
       },
       replace: (scene: number, part: number, p: Part) => {
         this.replacePart(scene, part, p);
@@ -1261,6 +1300,13 @@ export class ParticleStage {
   dispose() {
     this.disposed = true;
     this.stop();
+    // Hand the layer back in its resting (back, unblended) style: a 2D
+    // fallback field must not inherit a front page's stacking and blend.
+    const layer = this.canvas.parentElement;
+    if (layer) {
+      layer.style.zIndex = "-1";
+      layer.style.mixBlendMode = "normal";
+    }
     window.clearTimeout(this.rebuildTimer);
     for (const [t, type, fn, opts] of this.handlers) t.removeEventListener(type, fn, opts);
     this.handlers = [];

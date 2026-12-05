@@ -4,18 +4,42 @@
  * Activities (AI design): the cursor is a neuron. Nearby nodes link up and
  * signals hop along the links. The background works like a diffusion model:
  * each section starts as pure noise and denoises into its image as it
- * scrolls in (AI DESIGN, a network, a lecture poster, DESIGN BEYOND AI).
- * A small readout shows the denoising step.
+ * scrolls in (AI DESIGN, a network, a lecture hall, DESIGN BEYOND AI).
+ * A small readout shows the denoising step. The section shapes sit in the
+ * empty column right of the list text; where there is none (phones,
+ * medium widths) they stay faint behind the copy and only half-form under
+ * the lens.
  */
 
 import { useEffect, useRef } from "react";
 import { useParticleApi } from "../ParticleProvider";
-import { activeAnchor, aspectBox, atPageEnd, enterProgress, stageBox, textRect } from "../layout";
-import { imageMask, loadImage, maskPart, networkMasks, optimizedSrc, textMask, MONO } from "../shapes";
+import { activeAnchor, aspectBox, atPageEnd, coveredShare, enterProgress, smoothstep, stageBox, textRect } from "../layout";
+import { lectureMasks, maskPart, networkMasks, textMask, type Box, MONO } from "../shapes";
 
 const ANCHORS = ["hero", "network", "poster", "beyond"];
 const SIGMA = [230, 170, 150, 170];
 const STEPS = 50;
+/** reveal of the network / lecture shapes with and without a free column */
+const REVEAL_FREE = 0.6;
+const REVEAL_FAINT = 0.22;
+/** how far the lens may form those shapes when they sit behind the copy */
+const LENS_FAINT = 0.45;
+const LECTURE_GROUPS = 7;
+
+/**
+ * Wide screens: the empty column right of a section's list text (viewport
+ * x range), or null when the copy leaves too little room.
+ */
+function freeColumn(key: string, w: number): { x: number; w: number } | null {
+  const sec = document.querySelector(`[data-pscene="${key}"]`);
+  if (!sec) return null;
+  let right = 0;
+  sec.querySelectorAll(".space-y-px p, .space-y-px span").forEach((e) => (right = Math.max(right, textRect(e).right)));
+  if (right <= 0) return null;
+  const x = Math.max(w * 0.5, right + w * 0.03);
+  const cw = w * 0.97 - x;
+  return cw >= w * 0.24 ? { x, w: cw } : null;
+}
 
 export default function ActivitiesParticles() {
   const api = useParticleApi();
@@ -27,11 +51,21 @@ export default function ActivitiesParticles() {
     const anchors = () => ANCHORS.map((k) => document.querySelector(`[data-pscene="${k}"]`));
     let hudAt = 0;
     let shown = "";
+    let shownOp = "";
+    // Which mid-page shapes found a free column (set on build).
+    const free = [true, false, false, true];
+    let lectureBox: Box | null = null;
+    let lectureVis = 1;
+    let hoverLecture = false;
+    const over = (e: PointerEvent) => {
+      hoverLecture = !!(e.target as Element | null)?.closest?.('[data-pscene="poster"] .group');
+    };
+    document.addEventListener("pointerover", over, { passive: true });
     // The last section cannot scroll up to the reference line; at the end
     // of the page its denoising completes on its own.
     let endBoost = 0;
 
-    return api.register({
+    const unregister = api.register({
       key: "activities",
       layer: "back",
       hue: 0.6,
@@ -86,21 +120,37 @@ export default function ActivitiesParticles() {
           sigma: SIGMA[1],
           sharpen: 1,
           parts: ({ w, h, mobile }) => {
-            const b = aspectBox(stageBox(w, h, mobile, { left: 0.44, top: 0.14, bottom: 0.1 }), 1.25);
+            const col = mobile || w < 900 ? null : freeColumn("network", w);
+            free[1] = !!col;
+            const b = aspectBox(col ? { x: col.x, y: h * 0.14, w: col.w, h: h * 0.76 } : stageBox(w, h, mobile, { left: 0.44, top: 0.14, bottom: 0.1 }), 1.25);
             const { nodes, edges } = networkMasks(b);
-            return [maskPart(nodes, 1, 1, 0.26), ...edges.map((m, i) => maskPart(m, 1, 2 + i, 0.08))];
+            // Behind the copy the nodes are sparser, so they never pile up
+            // into bright hubs beside the text.
+            return [maskPart(nodes, 1, 1, col ? 0.26 : 0.1), ...edges.map((m, i) => maskPart(m, 1, 2 + i, col ? 0.08 : 0.05))];
           },
         },
         {
-          id: "poster",
-          reveal: 0.6,
+          // Lectures & Workshops: a talk seen from the back of the hall.
+          id: "lectures",
+          reveal: REVEAL_FREE,
           lens: 1,
           sigma: SIGMA[2],
           sharpen: 1,
-          parts: async ({ w, h, mobile }) => {
-            const img = await loadImage(optimizedSrc("/pptx/lecture_kia.webp", 750));
-            const b = aspectBox(stageBox(w, h, mobile, { left: 0.5, top: 0.08, bottom: 0.04 }), img.naturalWidth / img.naturalHeight);
-            return [maskPart(imageMask(img, b, { fit: "contain", edge: 1, fill: 0.55, floor: 0.12, gamma: 0.6 }, 0.5), 1, 1, 0.66)];
+          parts: ({ w, h, mobile }) => {
+            const col = mobile || w < 900 ? null : freeColumn("poster", w);
+            free[2] = !!col;
+            const b = aspectBox(col ? { x: col.x, y: h * 0.12, w: col.w, h: h * 0.8 } : stageBox(w, h, mobile, { left: 0.5, top: 0.12, bottom: 0.08 }), 100 / 110);
+            lectureBox = b;
+            const { screen, slide, speaker, audience } = lectureMasks(b);
+            // Behind the copy the hall is sparser, so the slide never turns
+            // into bright letters over the text.
+            const k = col ? 1 : 0.55;
+            return [
+              maskPart(screen, 1, 1, 0.15 * k),
+              maskPart(slide, 1, 2, col ? 0.12 : 0.04),
+              maskPart(speaker, 1, 3, 0.05 * k),
+              ...audience.map((m, i) => maskPart(m, 1, 4 + i, 0.055 * k)),
+            ];
           },
         },
         {
@@ -161,13 +211,39 @@ export default function ActivitiesParticles() {
         if (active > 0) p = Math.max(p, f.reduced && endBoost > 0.01 ? 1 : endBoost);
         const sigma = SIGMA[active] * Math.pow(1 - p, 1.6);
         f.params(active, { sigma });
+        // Shapes without a free column stay faint behind the copy, and the
+        // lens (or the wandering lens on touch screens, or the steady reveal
+        // of reduced motion) only half-forms them there.
+        f.params(1, { reveal: free[1] ? REVEAL_FREE : REVEAL_FAINT, lens: free[1] ? 1 : LENS_FAINT });
+        f.params(2, { reveal: free[2] ? REVEAL_FREE : REVEAL_FAINT, lens: free[2] ? 1 : LENS_FAINT });
 
-        // Signals ripple through the network's layers.
-        if (active === 1) {
-          for (let g = 2; g <= 5; g++) f.glow(g, Math.max(0, Math.sin(f.t * 2.4 - g * 0.95)) * 0.45);
-          f.glow(1, 0.12 + 0.12 * Math.sin(f.t * 3));
-        } else {
-          for (let g = 1; g <= 5; g++) f.glow(g, 0);
+        // The lecture photos further down are opaque: the hall fades where
+        // they slide over it instead of peeking out around them.
+        let visT = 1;
+        if (active === 2 && lectureBox) {
+          const rects = Array.from(document.querySelectorAll("[data-popaque]"), (e) => e.getBoundingClientRect());
+          visT = 1 - smoothstep(0.1, 0.35, coveredShare(lectureBox, rects));
+        }
+        // (Eases back to 1 after the hall's section, so its particles do not
+        // flare up while they morph into the next shape.)
+        lectureVis = f.reduced ? visT : lectureVis + (visT - lectureVis) * Math.min(1, f.dt * 2.5);
+        for (let g = 1; g <= LECTURE_GROUPS; g++) f.gate(g, lectureVis, lectureVis);
+
+        // Signals ripple through the network's layers; in the lecture hall
+        // the slide lights up while a lecture is pointed at and a wave of
+        // attention runs through the rows. Reduced motion: steady light.
+        const still = f.reduced;
+        for (let g = 1; g <= LECTURE_GROUPS; g++) {
+          let v = 0;
+          if (active === 1 && g <= 5) {
+            v = g === 1 ? (still ? 0.12 : 0.12 + 0.12 * Math.sin(f.t * 3)) : still ? 0.15 : Math.max(0, Math.sin(f.t * 2.4 - g * 0.95)) * 0.45;
+          } else if (active === 2) {
+            if (g === 2) v = hoverLecture ? 0.5 : 0.16;
+            else if (g === 3) v = 0.1;
+            else if (g >= 4) v = still ? 0.08 : Math.max(0, Math.sin(f.t * 2.2 - (g - 4) * 0.9)) * 0.32;
+            v *= lectureVis;
+          }
+          f.glow(g, v);
         }
 
         if (f.t - hudAt > 0.08) {
@@ -179,11 +255,19 @@ export default function ActivitiesParticles() {
             const out = hudRef.current.querySelector("[data-hud]");
             if (out) out.textContent = text;
             if (barRef.current) barRef.current.style.transform = `scaleX(${step / STEPS})`;
-            hudRef.current.style.opacity = f.ready ? "1" : "0";
+          }
+          const op = f.ready ? "1" : "0";
+          if (op !== shownOp && hudRef.current) {
+            shownOp = op;
+            hudRef.current.style.opacity = op;
           }
         }
       },
     });
+    return () => {
+      unregister();
+      document.removeEventListener("pointerover", over);
+    };
   }, [api]);
 
   return (

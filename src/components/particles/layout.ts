@@ -72,3 +72,21 @@ export function aspectBox(b: Box, aspect: number): Box {
 export function inset(b: Box, fx: number, fy = fx): Box {
   return { x: b.x + b.w * fx, y: b.y + b.h * fy, w: b.w * (1 - 2 * fx), h: b.h * (1 - 2 * fy) };
 }
+
+export function smoothstep(a: number, b: number, x: number) {
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+}
+
+/** Share (0..1) of a viewport box that the given viewport rects cover. */
+export function coveredShare(box: Box, rects: ReadonlyArray<DOMRect>) {
+  const area = box.w * box.h;
+  if (area <= 0) return 0;
+  let sum = 0;
+  for (const r of rects) {
+    const w = Math.min(box.x + box.w, r.right) - Math.max(box.x, r.left);
+    const h = Math.min(box.y + box.h, r.bottom) - Math.max(box.y, r.top);
+    if (w > 0 && h > 0) sum += w * h;
+  }
+  return Math.min(1, sum / area);
+}
