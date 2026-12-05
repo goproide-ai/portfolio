@@ -39,9 +39,20 @@ const MAX_THROW = 2200;
 const SURFACE_SELECTOR = "[data-snow], h1, h2, h3, img, video, button, [data-pword]";
 const TEXT_SELECTOR = "h1, h2, h3, [data-pword]";
 const SKIP_SURFACE = "nav, [data-nosnow]";
-/** Pressing on any of these is ordinary use of the page, never a snowball. */
+/**
+ * Pressing on any of these is ordinary use of the page, never a snowball;
+ * nor is a press on the navigation or a dialog, which sit above the snow.
+ */
 const NO_SNOWBALL =
-  "a,button,input,textarea,select,label,summary,[role=button],[contenteditable],p,li,h1,h2,h3,h4,h5,h6,[data-nosnow]";
+  "a,button,input,textarea,select,label,summary,[role=button],[contenteditable],p,li,h1,h2,h3,h4,h5,h6,[data-nosnow],nav,dialog,[role=dialog],[aria-modal=true]";
+/** The canvas's z-index: fixed things stacked higher cover the snow. */
+const SNOW_Z = 15;
+/**
+ * Milliseconds per query for measuring new headings. A glyph seen for the
+ * first time is the slow part (one that needs a fallback font can take a
+ * millisecond), so the deadline is checked glyph by glyph.
+ */
+const MEASURE_MS = 1;
 
 /* transient particle kinds */
 /** a loose flake: drifts down and sways (flurries, flakes a snowball let go) */
@@ -77,6 +88,18 @@ const RIDGE = [0.34, 0.3, 0.22, 0.14];
 /** Text in the case the page shows it in (text-transform), for measuring. */
 function cased(text: string, tt: string) {
   return tt === "uppercase" ? text.toUpperCase() : tt === "lowercase" ? text.toLowerCase() : text;
+}
+
+const CJK = /[㐀-䶿一-鿿가-힣豈-﫿]/g;
+
+/**
+ * Text for measuring with every Hangul syllable read as 가 and every CJK
+ * ideograph as 国. Each script fills one design box and tops out within a
+ * pixel or two (the snow bridges the odd lower one), while measuring each
+ * new syllable would cost a font fallback lookup, up to milliseconds apiece.
+ */
+function sampled(text: string) {
+  return text.replace(CJK, (c) => (c >= "가" && c <= "힣" ? "가" : "国"));
 }
 
 function clamp(v: number, a: number, b: number) {
@@ -485,6 +508,14 @@ interface Candidate {
   d: number;
 }
 
+/** A viewport rectangle that clipping ancestors leave visible. */
+interface Clip {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 interface LineBox {
   top: number;
   bottom: number;
@@ -591,14 +622,17 @@ export class SnowScene {
   private readonly segBuf: number[] = [];
   private readonly boxSeg = [0, 0, 0];
   private selLocked = false;
-  /** measuring new headings stops for this query past this time */
+  /** measuring new headings stops for this query past this time (0: not started) */
   private measureBy = 0;
+  /** glyphs measured for the first time in this query */
+  private fresh = 0;
   private measureLeft = false;
   private selPrev = "";
   private selPrevWebkit = "";
   private readonly onScreen: Surface[] = [];
   private onCount = 0;
   private readonly capGrads = new Map<number, CanvasGradient>();
+  private splatGrad: CanvasGradient | null = null;
   private readonly range: Range;
   private readonly lineBuf: LineBox[] = [];
   private nextQuery = 0;
@@ -646,6 +680,7 @@ export class SnowScene {
   private readonly pph = new Float32Array(MAX_PARTICLES);
 
   private ro: ResizeObserver | null = null;
+  private dprQuery: MediaQueryList | null = null;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext("2d");
@@ -780,7 +815,10 @@ export class SnowScene {
     this.caps = new WeakMap();
     this.surfaces = [];
     this.onCount = 0;
+    // the clock starts over, and so does everything timed by it
     this.t = 0;
+    this.lastShake = -9;
+    this.scrollSpeed = 0;
     for (let i = 0; i < this.flakes.length; i++) this.respawn(this.flakes[i], true);
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
@@ -811,6 +849,9 @@ export class SnowScene {
   private frame = (now: number) => {
     this.raf = 0;
     if (!this.live || this.reduced) return;
+    // a move to a screen of another pixel density, which not every browser
+    // reports with an event (the still picture relies on watchDpr)
+    if (Math.min(window.devicePixelRatio || 1, 2) !== this.dpr) this.resize(false);
     // Clamp the step: a long frame (or a return to the tab) must not throw
     // everything across the screen.
     const dt = clamp((now - this.last) / 1000, 0, 0.05);
@@ -838,9 +879,13 @@ export class SnowScene {
     document.documentElement.addEventListener("pointerleave", this.onLeave, o);
     document.fonts?.addEventListener("loadingdone", this.onFonts);
     if (typeof ResizeObserver !== "undefined") {
-      this.ro = new ResizeObserver(this.onBodyResize);
+      this.ro = new ResizeObserver(this.onObserve);
       this.ro.observe(document.body);
+      // the canvas itself: a page scrollbar that comes or goes changes its
+      // width without a resize event
+      this.ro.observe(this.canvas);
     }
+    this.watchDpr();
   }
 
   private unbind() {
@@ -857,6 +902,8 @@ export class SnowScene {
     document.fonts?.removeEventListener("loadingdone", this.onFonts);
     this.ro?.disconnect();
     this.ro = null;
+    this.dprQuery?.removeEventListener("change", this.onDpr);
+    this.dprQuery = null;
     this.ptr.present = false;
     this.press.phase = 0;
     this.lockSelection(false);
@@ -893,10 +940,12 @@ export class SnowScene {
     if (e.button !== 0 || this.press.phase !== 0) return;
     const target = e.target;
     if (target instanceof Element) {
-      if (target.closest(NO_SNOWBALL)) return;
+      if (target.closest(NO_SNOWBALL) || this.overSnow(target)) return;
       // a native image drag would swallow the flick
       const img = target.closest("img");
       if ((img && img.draggable) || target.closest("[draggable=true], video")) return;
+      // a scrollbar is being dragged, or a selection started in loose text
+      if (this.onScrollbar(target, e.clientX, e.clientY) || this.onText(target, e.clientX, e.clientY)) return;
     }
     const pr = this.press;
     pr.id = e.pointerId;
@@ -919,6 +968,67 @@ export class SnowScene {
     pr.phase = 0;
     this.lockSelection(false);
   };
+
+  /**
+   * Inside something fixed or sticky that is stacked above the canvas (the
+   * navigation bar, a lightbox): a snowball gathered there would be hidden
+   * under it.
+   */
+  private overSnow(el: Element) {
+    for (let e: Element | null = el; e && e !== document.body; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      if ((cs.position === "fixed" || cs.position === "sticky") && parseInt(cs.zIndex, 10) > SNOW_Z) return true;
+    }
+    return false;
+  }
+
+  /**
+   * On a scrollbar: the page's, or one of el's own (browsers send a press
+   * on a scroller's bar to the scroller itself).
+   */
+  private onScrollbar(el: Element, x: number, y: number) {
+    const de = document.documentElement;
+    if (x >= de.clientWidth || y >= de.clientHeight) return true;
+    if (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight) return false;
+    const r = el.getBoundingClientRect();
+    return x - r.left - el.clientLeft >= el.clientWidth || y - r.top - el.clientTop >= el.clientHeight;
+  }
+
+  /**
+   * On a character of text that el holds itself: text in a span or a div,
+   * which the element list does not cover. A press there may be the start
+   * of a selection, and a short pause before the drag must not turn it
+   * into a snowball. (Text under something that lets presses through
+   * belongs to another element and does not count.)
+   */
+  private onText(el: Element, x: number, y: number) {
+    let node: Node | null = null;
+    let at = 0;
+    if (typeof document.caretPositionFromPoint === "function") {
+      const p = document.caretPositionFromPoint(x, y);
+      if (p) {
+        node = p.offsetNode;
+        at = p.offset;
+      }
+    } else if (typeof document.caretRangeFromPoint === "function") {
+      const r = document.caretRangeFromPoint(x, y);
+      if (r) {
+        node = r.startContainer;
+        at = r.startOffset;
+      }
+    }
+    if (!node || node.nodeType !== Node.TEXT_NODE || node.parentElement !== el) return false;
+    const len = (node as Text).length;
+    const range = this.range;
+    // the caret falls between two characters; either may be under the point
+    for (let i = Math.max(0, at - 1); i <= at && i < len; i++) {
+      range.setStart(node, i);
+      range.setEnd(node, i + 1);
+      const r = range.getBoundingClientRect();
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+    }
+    return false;
+  }
 
   private onCancel = (e: PointerEvent) => {
     if (this.tap.id === e.pointerId) this.tap.id = -1;
@@ -975,13 +1085,30 @@ export class SnowScene {
   };
 
   private onResize = () => {
-    if (!this.live) return;
-    this.resize(false);
-    if (this.reduced) {
-      this.query();
-      this.buildStatic();
-      this.drawStatic();
+    if (!this.live || !this.resize(false)) return;
+    if (!this.reduced) {
+      // resizing cleared the canvas, possibly after this frame was drawn
+      this.draw();
+      return;
     }
+    this.query();
+    this.buildStatic();
+    this.drawStatic();
+  };
+
+  /**
+   * Moving the window to a screen of another pixel density changes no CSS
+   * size, so it is watched for on its own (the running loop also checks).
+   */
+  private watchDpr() {
+    this.dprQuery?.removeEventListener("change", this.onDpr);
+    this.dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    this.dprQuery.addEventListener("change", this.onDpr);
+  }
+
+  private onDpr = () => {
+    this.watchDpr();
+    this.onResize();
   };
 
   /** A web font arrived: glyphs measured with its fallback are off. */
@@ -989,6 +1116,13 @@ export class SnowScene {
     this.glyphMemo.clear();
     this.textMemo = new WeakMap();
     this.onBodyResize();
+  };
+
+  private onObserve = (entries: ResizeObserverEntry[]) => {
+    for (let i = 0; i < entries.length; i++) {
+      if (entries[i].target === this.canvas) this.onResize();
+      else this.onBodyResize();
+    }
   };
 
   private onBodyResize = () => {
@@ -1034,11 +1168,12 @@ export class SnowScene {
 
   /* --------------------------------------------------------------- measure */
 
+  /** Fit the canvas to its box and the screen's pixel density; false if nothing changed. */
   private resize(force: boolean) {
     const W = Math.max(1, this.canvas.clientWidth || document.documentElement.clientWidth || window.innerWidth);
     const H = Math.max(1, this.canvas.clientHeight || window.innerHeight);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    if (!force && W === this.w && H === this.h && dpr === this.dpr) return;
+    if (!force && W === this.w && H === this.h && dpr === this.dpr) return false;
     const oldW = this.w || W;
     this.w = W;
     this.h = H;
@@ -1054,6 +1189,7 @@ export class SnowScene {
     for (let i = 0; i < this.snowmen.length; i++) this.snowmen[i].x *= k;
     this.gradTop = -1;
     this.nextQuery = Math.min(this.nextQuery, performance.now() + 120);
+    return true;
   }
 
   /** Columns across the new width; existing snow is stretched to fit. */
@@ -1175,6 +1311,7 @@ export class SnowScene {
     const H = this.h;
     const list = document.querySelectorAll(SURFACE_SELECTOR);
     const cands: Candidate[] = [];
+    const byEl = new Map<Element, Candidate>();
     for (let i = 0; i < list.length; i++) {
       const el = list[i];
       if (el === this.canvas || el.closest(SKIP_SURFACE)) continue;
@@ -1182,33 +1319,37 @@ export class SnowScene {
       if (r.width < 48 || r.height < 4 || r.right < 0 || r.left > W) continue;
       const d = r.bottom < 0 ? -r.bottom : r.top > H ? r.top - H : 0;
       if (d > H) continue;
-      cands.push({ el, left: r.left, top: r.top, right: r.right, bottom: r.bottom, d });
+      const c = { el, left: r.left, top: r.top, right: r.right, bottom: r.bottom, d };
+      cands.push(c);
+      byEl.set(el, c);
     }
     cands.sort((a, b) => a.d - b.d);
     // New headings are measured glyph by glyph; a page full of them is
-    // spread over a few frames, nearest first.
-    this.measureBy = performance.now() + 2;
+    // spread over a few queries, nearest first (the clock starts with the
+    // first one measured).
+    this.measureBy = 0;
+    this.fresh = 0;
     this.measureLeft = false;
     const out: Surface[] = [];
     const boxH = this.mobile ? 9 : 12;
-    const clips = new Map<Element, DOMRect>();
+    const clips = new Map<Element, Clip>();
     for (let i = 0; i < cands.length && out.length < MAX_SURFACES; i++) {
       const c = cands[i];
       if (!isVisible(c.el) || this.floating(c.el)) continue;
       // inside something that clips (a card, a carousel) only the part
       // that shows counts; an edge cut off above sits on the clip's edge
-      const clipEl = this.clipper(c.el);
-      let clip: DOMRect | undefined;
-      if (clipEl) {
-        clip = clips.get(clipEl);
-        if (!clip) {
-          clip = clipEl.getBoundingClientRect();
-          clips.set(clipEl, clip);
-        }
-      }
+      const clip = this.clipBox(c.el, clips) ?? undefined;
+      if (clip && (clip.right - clip.left < 1 || clip.bottom - clip.top < 1)) continue;
       if (c.el.matches(TEXT_SELECTOR)) {
         this.textSurfaces(c, out, sx, sy, clip);
         continue;
+      }
+      // an image filling its button (any box flush with the top of a box
+      // around it) shares that edge: one cap, on the outer box
+      const outer = c.el.parentElement?.closest(SURFACE_SELECTOR);
+      if (outer && !outer.matches(TEXT_SELECTOR)) {
+        const oc = byEl.get(outer);
+        if (oc && Math.abs(oc.top - c.top) <= 2) continue;
       }
       let top = c.top;
       let left = c.left;
@@ -1257,20 +1398,48 @@ export class SnowScene {
   }
 
   /**
+   * What all the clipping ancestors of el leave visible (an image in a card
+   * in a carousel is cut by the card and by the carousel), or null when
+   * nothing clips it. Kept per clipping element for one query.
+   */
+  private clipBox(el: Element, cache: Map<Element, Clip>): Clip | null {
+    const cl = this.clipper(el);
+    if (!cl) return null;
+    let box = cache.get(cl);
+    if (!box) {
+      const r = cl.getBoundingClientRect();
+      box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      const outer = this.clipBox(cl, cache);
+      if (outer) {
+        box.left = Math.max(box.left, outer.left);
+        box.top = Math.max(box.top, outer.top);
+        box.right = Math.min(box.right, outer.right);
+        box.bottom = Math.min(box.bottom, outer.bottom);
+      }
+      cache.set(cl, box);
+    }
+    return box;
+  }
+
+  /**
    * One cap per line of text, sitting on the tops of its glyphs. Measuring
    * glyph by glyph is not cheap, so the result is kept per element,
    * relative to its box, until the box or the text changes.
    */
-  private textSurfaces(c: Candidate, out: Surface[], sx: number, sy: number, clip?: DOMRect) {
+  private textSurfaces(c: Candidate, out: Surface[], sx: number, sy: number, clip?: Clip) {
     const el = c.el;
     const sig = `${Math.round(c.right - c.left)}|${Math.round(c.bottom - c.top)}|${el.textContent}`;
     let memo = this.textMemo.get(el);
     if (!memo || memo.sig !== sig) {
-      if (performance.now() > this.measureBy) {
+      const now = performance.now();
+      if (!this.measureBy) this.measureBy = now + MEASURE_MS;
+      // out of time, now or halfway through: a later query goes on with it
+      const lines = now > this.measureBy ? null : this.measureLines(el, c.left, c.top);
+      if (!lines) {
         this.measureLeft = true;
         return;
       }
-      memo = { sig, lines: this.measureLines(el, c.left, c.top) };
+      memo = { sig, lines };
       this.textMemo.set(el, memo);
     }
     const segs = this.segBuf;
@@ -1312,10 +1481,11 @@ export class SnowScene {
    * The lines of a heading as stretches of glyphs that top out together
    * (capitals, ascenders, x-height letters and Hangul all top out at
    * different heights) and are not broken by a space, relative to the
-   * element's box at x0, y0.
+   * element's box at x0, y0. Null if the query ran out of time first.
    */
-  private measureLines(el: Element, x0: number, y0: number): TextLine[] {
+  private measureLines(el: Element, x0: number, y0: number): TextLine[] | null {
     const n = this.lineBoxes(el);
+    if (n < 0) return null;
     const out: TextLine[] = [];
     for (let i = 0; i < n; i++) {
       const L = this.lineBuf[i];
@@ -1348,9 +1518,10 @@ export class SnowScene {
   }
 
   /**
-   * Every glyph of an element with its ink box, sorted into lines. A long
-   * run of text (a headline) is taken a word at a time instead: cheaper,
-   * and at that length nobody looks at single letters.
+   * Every glyph of an element with its ink box, sorted into lines; the
+   * count of lines, or -1 if the query ran out of time. A long run of text
+   * (a headline) is taken a word at a time instead: cheaper, and at that
+   * length nobody looks at single letters.
    */
   private lineBoxes(el: Element) {
     const range = this.range;
@@ -1369,7 +1540,8 @@ export class SnowScene {
         for (let m = words.exec(text); m; m = words.exec(text)) {
           range.setStart(node, m.index);
           range.setEnd(node, m.index + m[0].length);
-          const g = this.glyph(font, cased(m[0], tt), fs);
+          const g = this.glyph(font, sampled(cased(m[0], tt)), fs);
+          if (!g) return -1;
           const rects = range.getClientRects();
           for (let j = 0; j < rects.length; j++) {
             const r = rects[j];
@@ -1388,7 +1560,8 @@ export class SnowScene {
         range.setEnd(node, i);
         const r = range.getBoundingClientRect();
         if (r.width < 0.5 || r.height < 1) continue;
-        const g = this.glyph(font, cased(text.slice(at, i), tt), fs);
+        const g = this.glyph(font, sampled(cased(text.slice(at, i), tt)), fs);
+        if (!g) return -1;
         // a mark with no ink to speak of holds no snow
         if (g[0] + g[1] < 1 || g[2] <= 0) continue;
         n = this.addInk(n, r, fs, r.left - g[0], r.left + g[1], r.top + g[3] - g[2]);
@@ -1423,11 +1596,17 @@ export class SnowScene {
    * Ink extents of a glyph (or a word): left and right of its origin, its
    * ascent and the font's ascent (the top of the text box). Without these
    * metrics it is taken to fill its box and top out at 0.16 em.
+   *
+   * Null once the query is out of time: a heading is then finished by a
+   * later query, which finds the glyphs measured so far waiting here (each
+   * query measures at least one, so every try gets further).
    */
-  private glyph(font: string, ch: string, fs: number) {
+  private glyph(font: string, ch: string, fs: number): number[] | null {
     const key = font + "\u0001" + ch;
     let m = this.glyphMemo.get(key);
     if (m) return m;
+    if (this.fresh > 0 && performance.now() > this.measureBy) return null;
+    this.fresh++;
     const mc = this.measurer ?? (this.measurer = document.createElement("canvas").getContext("2d"));
     if (mc) {
       mc.font = font;
@@ -1792,12 +1971,16 @@ export class SnowScene {
     }
   }
 
-  /** Snow knocked loose by a sweep, thrown along with it. */
+  /**
+   * Snow knocked loose by a sweep, thrown along with it. It is slower than
+   * the hand, so it comes down behind it, in the groove just drawn: it
+   * vanishes into the drift there instead of settling, or the groove would
+   * close at once. The falling snow fills it back, slowly.
+   */
   private spray(vol: number, x: number, y: number, vx: number, vy: number, hw: number) {
     this.sprayAcc = Math.min(this.sprayAcc + vol, 120);
     let n = Math.min(24, Math.floor(this.sprayAcc / 1.6));
     if (n <= 0) return;
-    const per = this.sprayAcc / n;
     this.sprayAcc = 0;
     const sp = Math.hypot(vx, vy);
     for (; n > 0; n--) {
@@ -1811,7 +1994,7 @@ export class SnowScene {
         -rand(120, 320) - sp * 0.06 + vy * 0.12,
         rand(0.7, 1.7),
         rand(0.9, 1.6),
-        per,
+        0,
         rand(0.8, 1)
       );
     }
@@ -2786,8 +2969,22 @@ export class SnowScene {
     ctx.stroke();
   }
 
+  /** A splat's shading in units of its radius, scaled into place when drawn. */
+  private splatGradient() {
+    if (!this.splatGrad) {
+      const g = this.ctx.createRadialGradient(-0.3, -0.38, 0.05, 0, 0, 1.2);
+      g.addColorStop(0, "#ffffff");
+      g.addColorStop(0.45, SPLAT_FILL);
+      g.addColorStop(0.8, "#dde6f2");
+      g.addColorStop(1, "#c9d6e8");
+      this.splatGrad = g;
+    }
+    return this.splatGrad;
+  }
+
   private drawSplats() {
     const ctx = this.ctx;
+    const d = this.dpr;
     const pts = this.pts;
     for (let i = 0; i < MAX_SPLATS; i++) {
       const s = this.splats[i];
@@ -2819,15 +3016,13 @@ export class SnowScene {
         ctx.quadraticCurveTo(pts[k * 2], pts[k * 2 + 1], mx, my);
       }
       ctx.closePath();
-      // shaded like the ball it was, lit from the upper left
-      const g = ctx.createRadialGradient(s.x - r * 0.3, s.y - r * 0.38, r * 0.05, s.x, s.y, r * 1.2);
-      g.addColorStop(0, "#ffffff");
-      g.addColorStop(0.45, SPLAT_FILL);
-      g.addColorStop(0.8, "#dde6f2");
-      g.addColorStop(1, "#c9d6e8");
+      // shaded like the ball it was, lit from the upper left (the outline
+      // is placed already; only the gradient is scaled to the blob)
+      ctx.setTransform(d * r, 0, 0, d * r, s.x * d, s.y * d);
       ctx.globalAlpha = a * 0.96;
-      ctx.fillStyle = g;
+      ctx.fillStyle = this.splatGradient();
       ctx.fill();
+      ctx.setTransform(d, 0, 0, d, 0, 0);
       ctx.lineWidth = 1;
       ctx.strokeStyle = SPLAT_EDGE;
       ctx.stroke();

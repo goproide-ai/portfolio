@@ -797,6 +797,9 @@ export class CarolEngine {
   private since = 0;
   /** loop position where the last play-through stopped (null: start from the top) */
   private stoppedAt: number | null = null;
+  /** how far ahead events are placed: HORIZON, stretched for a while after a stalled tick */
+  private ahead = HORIZON;
+  private lastTick = 0;
   private title = "";
   /** where each play-through came in, for tests: context time and loop position */
   readonly entries: { at: number; pos: number }[] = [];
@@ -847,6 +850,8 @@ export class CarolEngine {
     this.until = pos > 0 ? start - 0.012 : start;
     this.entries.push({ at: start, pos });
     if (this.entries.length > 20) this.entries.shift();
+    this.ahead = HORIZON;
+    this.lastTick = now;
     const g = s.out.gain;
     g.setValueAtTime(0, now);
     g.linearRampToValueAtTime(1, start + fadeIn);
@@ -885,12 +890,40 @@ export class CarolEngine {
     this.output.disconnect();
   }
 
-  /** Offline: places `seconds` of the medley from the top all at once and returns what it placed. */
-  renderAll(seconds: number, voices?: ReadonlySet<VoiceId>): ScheduledEvent[] {
-    const s = new Session(this.ctx, this.ir, this.input);
-    const placed: ScheduledEvent[] = [];
-    this.schedule(s, 0, 0, seconds, voices, placed);
-    return placed;
+  /**
+   * Offline: renders `seconds` of the medley from the top and returns what it
+   * placed. The events go through the same window function as the live
+   * scheduler. With upFront every one of them is placed before rendering
+   * starts; otherwise they are placed a couple of seconds ahead of the render
+   * (OfflineAudioContext.suspend), because Chrome slows down badly with
+   * thousands of nodes waiting in the graph at once (40 s up front took 17 s
+   * to render, the whole loop would take minutes).
+   */
+  async renderOffline(seconds: number, voices?: ReadonlySet<VoiceId>, upFront = false): Promise<{ buffer: AudioBuffer; events: ScheduledEvent[] }> {
+    const ctx = this.ctx as OfflineAudioContext;
+    const s = new Session(ctx, this.ir, this.input);
+    const events: ScheduledEvent[] = [];
+    if (upFront || typeof ctx.suspend !== "function") {
+      this.schedule(s, 0, 0, seconds, voices, events);
+    } else {
+      // every 8 s of render, place the events up to 10 s ahead; the windows meet end to end
+      // (each suspend is a round trip through the main thread, so they are kept few)
+      const CHUNK = 8;
+      const AHEAD = 10;
+      let placed = Math.min(seconds, AHEAD);
+      this.schedule(s, 0, 0, placed, voices, events);
+      for (let t = CHUNK, end = placed; end < seconds && t < seconds; t += CHUNK) {
+        end = Math.min(seconds, t + AHEAD);
+        const to = end;
+        ctx.suspend(t).then(() => {
+          this.schedule(s, 0, placed, to, voices, events);
+          placed = to;
+          return ctx.resume();
+        });
+      }
+    }
+    const buffer = await ctx.startRendering();
+    return { buffer, events };
   }
 
   /** Where the live loop is now, for tests. */
@@ -902,6 +935,7 @@ export class CarolEngine {
       pos: this.session ? mod(Math.max(now, this.since) - this.origin, this.arr.length) : null,
       stoppedAt: this.stoppedAt,
       until: this.until,
+      ahead: this.ahead,
       entries: this.entries.slice(),
     };
   }
@@ -910,7 +944,13 @@ export class CarolEngine {
     const s = this.session;
     if (!s) return;
     const now = this.ctx.currentTime;
-    const to = now + HORIZON;
+    // A busy main thread (a long task, a slow phone) delays the ticks. After
+    // a late one, look further ahead for a while so no notes are dropped,
+    // then ease back to the short horizon that keeps stops responsive.
+    const gap = now - this.lastTick;
+    this.lastTick = now;
+    this.ahead = gap > 0.06 && gap < 5 ? Math.min(1, Math.max(this.ahead, gap * 1.6)) : Math.max(HORIZON, this.ahead * 0.995);
+    const to = now + this.ahead;
     if (to > this.until) {
       this.schedule(s, this.origin, this.until, to);
       this.until = to;
@@ -1204,10 +1244,14 @@ export function createEngine(ctx: AudioContext, hooks?: EngineHooks): CarolEngin
 }
 
 /**
- * Renders `seconds` of the medley (default: one whole loop) offline, with
- * every event placed up front, optionally only some voices. For tests.
+ * Renders `seconds` of the medley (default: one whole loop) offline through
+ * the live engine's own graph and limiter, optionally only some voices. For
+ * tests. upFront places every event before rendering (slow for long spans).
  */
-export async function renderOffline(seconds?: number, opts: { voices?: string[]; sampleRate?: number } = {}): Promise<RenderResult> {
+export async function renderOffline(
+  seconds?: number,
+  opts: { voices?: string[]; sampleRate?: number; upFront?: boolean } = {},
+): Promise<RenderResult> {
   const length = seconds ?? arrangement().length;
   const sampleRate = opts.sampleRate ?? 44100;
   const w = globalThis as typeof globalThis & { webkitOfflineAudioContext?: typeof OfflineAudioContext };
@@ -1215,8 +1259,7 @@ export async function renderOffline(seconds?: number, opts: { voices?: string[];
   const ctx = new Offline(2, Math.max(1, Math.ceil(length * sampleRate)), sampleRate);
   const voices = opts.voices ? new Set(VOICES.filter((v) => opts.voices?.includes(v))) : undefined;
   const engine = new CarolEngine(ctx);
-  const events = engine.renderAll(length, voices);
-  const buf = await ctx.startRendering();
-  const channels = Array.from({ length: buf.numberOfChannels }, (_, i) => buf.getChannelData(i));
+  const { buffer, events } = await engine.renderOffline(length, voices, opts.upFront);
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
   return { sampleRate, channels, events };
 }

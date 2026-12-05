@@ -297,7 +297,8 @@ export interface CarolDevHook {
   state(): ReturnType<CarolEngine["debug"]> | null;
   /** loop length, bar lines and the tune spans */
   info(): Promise<ReturnType<typeof medleyInfo>>;
-  render(seconds?: number, opts?: { voices?: string[]; sampleRate?: number }): Promise<RenderResult>;
+  /** renders the medley offline (default: one whole loop); voices: lead, harmony, guitar, bass, bells, percussion */
+  render(seconds?: number, opts?: { voices?: string[]; sampleRate?: number; upFront?: boolean }): Promise<RenderResult>;
 }
 
 declare global {
