@@ -440,8 +440,18 @@ function weightsFromPixels(d: Uint8ClampedArray, w: number, h: number, o: ImageW
   return { weight, bright };
 }
 
-/** An image drawn into a box (object-fit aware) and turned into a mask. */
-export function imageMask(img: CanvasImageSource & { naturalWidth?: number; naturalHeight?: number; width: number; height: number }, box: Box, f: Fit & ImageWeights = {}, res = 0.5): Mask {
+/**
+ * An image drawn into a box (object-fit aware) and turned into a mask.
+ * `feather` fades the weights out towards the image's borders (a fraction of
+ * its width/height), so a subject cut by the photo frame (shoulders at the
+ * bottom of a portrait) dissolves instead of ending in a straight line.
+ */
+export function imageMask(
+  img: CanvasImageSource & { naturalWidth?: number; naturalHeight?: number; width: number; height: number },
+  box: Box,
+  f: Fit & ImageWeights & { feather?: number } = {},
+  res = 0.5
+): Mask {
   const w = Math.max(2, Math.ceil(box.w * res));
   const h = Math.max(2, Math.ceil(box.h * res));
   const { ctx } = makeCanvas(w, h);
@@ -451,6 +461,23 @@ export function imageMask(img: CanvasImageSource & { naturalWidth?: number; natu
   ctx.drawImage(img, r.x, r.y, r.w, r.h);
   const d = ctx.getImageData(0, 0, w, h).data;
   const { weight, bright } = weightsFromPixels(d, w, h, f);
+  const fe = f.feather ?? 0;
+  if (fe > 0) {
+    const fx = Math.max(1, r.w * fe);
+    const fy = Math.max(1, r.h * fe);
+    const ease = (v: number) => {
+      const t = Math.min(1, Math.max(0, v));
+      return t * t * (3 - 2 * t);
+    };
+    for (let y = 0; y < h; y++) {
+      const ky = ease((y + 0.5 - r.y) / fy) * ease((r.y + r.h - y - 0.5) / fy);
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (!weight[i]) continue;
+        weight[i] *= ky * ease((x + 0.5 - r.x) / fx) * ease((r.x + r.w - x - 0.5) / fx);
+      }
+    }
+  }
   return { ox: box.x, oy: box.y, px: 1 / res, w, h, weight, bright };
 }
 

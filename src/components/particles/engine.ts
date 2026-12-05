@@ -31,6 +31,12 @@ export interface SimUniforms {
   flash: number;
   clicks: Float32Array; // 16 (4 x vec4)
   flow: [number, number, number];
+  /** steady drift of loose particles, px/s^2 */
+  drift: [number, number];
+  /** scales the pointer forces */
+  mouseK: number;
+  /** 0 evenly spread .. 1 nebula banks and lanes */
+  clump: number;
   teleport: boolean;
 }
 
@@ -45,6 +51,15 @@ export interface DrawUniforms {
   scan: [number, number, number, number];
   /** alpha multiplier for particles over page text (1 = no dimming) */
   textDim: number;
+  /** three light tints then two ink tints, rgb 0..1 (15 floats) */
+  palette: Float32Array;
+  /** share of the particles that is drawn, 0..1 */
+  pop: number;
+  /** glow along the lens memory, 0..1, and its colour */
+  warm: number;
+  warmCol: [number, number, number];
+  /** 0 crisp dots .. 1 soft, bokeh-like motes */
+  soft: number;
 }
 
 type Locs = Map<string, WebGLUniformLocation | null>;
@@ -326,6 +341,9 @@ export class GLParticles {
     gl.uniform1f(L("uFlash"), u.flash);
     gl.uniform4fv(L("uClicks"), u.clicks);
     gl.uniform3f(L("uFlow"), u.flow[0], u.flow[1], u.flow[2]);
+    gl.uniform2f(L("uDrift"), u.drift[0], u.drift[1]);
+    gl.uniform1f(L("uMouseK"), u.mouseK);
+    gl.uniform1f(L("uClump"), u.clump);
     gl.uniform1f(L("uTeleport"), u.teleport ? 1 : 0);
 
     gl.activeTexture(gl.TEXTURE0);
@@ -372,9 +390,18 @@ export class GLParticles {
     gl.uniform1f(L("uShapeAlpha"), u.shapeAlpha);
     gl.uniform4fv(L("uScan"), u.scan);
     gl.uniform1f(L("uTextDim"), u.textDim);
+    gl.uniform3fv(L("uPal"), u.palette.subarray(0, 9));
+    gl.uniform3fv(L("uInk"), u.palette.subarray(9, 15));
+    gl.uniform1f(L("uPop"), u.pop);
+    gl.uniform1f(L("uWarm"), u.warm);
+    gl.uniform3f(L("uWarmCol"), u.warmCol[0], u.warmCol[1], u.warmCol[2]);
+    gl.uniform1f(L("uSoft"), u.soft);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.textTex);
     gl.uniform1i(L("uText"), 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.trailTex);
+    gl.uniform1i(L("uTrail"), 1);
     gl.enable(gl.BLEND);
     if (u.light) {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -387,6 +414,8 @@ export class GLParticles {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.count);
     gl.bindVertexArray(null);
     gl.disable(gl.BLEND);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, null);
   }
 

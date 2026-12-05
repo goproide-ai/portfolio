@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * About: a particle portrait that only shows inside the cursor lens, then a
- * background that changes with the section in view: career timeline, CES,
- * patent counts (11 · 14), a trophy and a microphone.
+ * About: a particle portrait that hangs faintly in the nebula and comes into
+ * focus under the cursor lens, then a background that changes with the
+ * section in view: career timeline, CES, patent counts (11 · 14), a trophy
+ * and a microphone.
  */
 
 import { useEffect } from "react";
@@ -37,7 +38,9 @@ export default function AboutParticles() {
       scenes: [
         {
           id: "portrait",
-          reveal: 0.12,
+          // Never zero: a portrait that existed only inside the lens showed
+          // up as a cut-out disc of a face, which read as a glitch.
+          reveal: 0.3,
           lens: 1,
           sigma: 2,
           sharpen: 1,
@@ -48,7 +51,7 @@ export default function AboutParticles() {
             // portrait never turns into a negative.
             const img = await loadImage(optimizedSrc(light ? "/pptx/profile_white.jpg" : "/pptx/profile_dark.jpg", 750));
             const box = aspectBox(stageBox(w, h, mobile, { left: 0.5, top: 0.09, bottom: 0.02 }), img.naturalWidth / img.naturalHeight);
-            return [maskPart(imageMask(img, box, { fit: "contain", edge: 1, fill: 0.75, floor: 0.1, gamma: 0.6, invert: light }, 0.5), 1, 1, 0.74)];
+            return [maskPart(imageMask(img, box, { fit: "contain", edge: 1, fill: 0.75, floor: 0.1, gamma: 0.6, invert: light, feather: 0.12 }, 0.5), 1, 1, 0.74)];
           },
         },
         {

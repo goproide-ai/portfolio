@@ -114,6 +114,9 @@ uniform vec2 uJoints[8];           // rig joints, viewport px
 uniform float uFlash;
 uniform vec4 uClicks[4];           // x, y, age (s), strength
 uniform vec3 uFlow;                // scale (1/px), speed, strength (px/s^2)
+uniform vec2 uDrift;               // steady drift of loose particles (px/s^2)
+uniform float uMouseK;             // scales the pointer forces
+uniform float uClump;              // 0 evenly spread dust .. 1 nebula banks and lanes
 uniform float uTeleport;           // reduced motion: snap to targets
 
 ${NOISE}
@@ -185,10 +188,11 @@ void main() {
 
   // ---- forces
   vec4 fn = flowNoise(p * uFlow.x + aSeed.zw * 0.08, uTime * uFlow.y);
-  vec2 acc = (fn.xy - fn.zw * 0.42) * uFlow.z * depth * (1.0 - 0.85 * w);
+  vec2 acc = (fn.xy - fn.zw * 0.42 * uClump) * uFlow.z * depth * (1.0 - 0.85 * w);
+  acc += uDrift * depth * (1.0 - w);
   // Large-scale cloud density for free particles (stored in the brightness
   // slot while a particle is loose): bright banks and dark lanes.
-  float cloud = smoothstep(-0.45, 0.65, snoise(vec3(p * 0.0011, uTime * 0.025 + 7.0)));
+  float cloud = mix(0.55, smoothstep(-0.45, 0.65, snoise(vec3(p * 0.0011, uTime * 0.025 + 7.0))), uClump);
 
   vec2 toT = target - p;
   float dist = length(toT);
@@ -205,12 +209,12 @@ void main() {
   vec2 nd = dm / rm;
   vec2 tg = vec2(-nd.y, nd.x);
   if (uMouseMode == 1) {
-    acc += (nd * 5200.0 + tg * 2400.0) * fall;
+    acc += (nd * 5200.0 + tg * 2400.0) * fall * uMouseK;
   } else if (uMouseMode == 2) {
     float f2 = exp(-(rm * rm) / (R * R * 9.0)) * uMouseOn;
-    acc += (-nd * 1100.0 * smoothstep(24.0, 160.0, rm) + tg * 820.0) * f2 * (1.0 - w);
+    acc += (-nd * 1100.0 * smoothstep(24.0, 160.0, rm) + tg * 820.0) * f2 * (1.0 - w) * uMouseK;
   }
-  acc += uMouseVel * fall * 2.6 * (1.0 - 0.6 * w);
+  acc += uMouseVel * fall * 2.6 * (1.0 - 0.6 * w) * uMouseK;
 
   for (int k = 0; k < 4; k++) {
     vec4 c = uClicks[k];
@@ -246,7 +250,10 @@ void main() {
   if (uTeleport > 0.5) {
     // Loose particles get a fixed spot of their own: with no flow they would
     // otherwise stay frozen in the outline of the shape they just left.
-    p = w > 0.05 ? target : aSeed.yz * uView;
+    // (Hashed from the seeds rather than aSeed.yz itself: those also set
+    // the size and the tint, which would turn into a size gradient across
+    // the screen and bands of colour down it.)
+    p = w > 0.05 ? target : fract(aSeed.yz * 61.0 + aSeed.wx * 23.0) * uView;
     v = vec2(0.0);
     visVel = vec2(0.0);
     rs = 1.0;
@@ -285,6 +292,12 @@ uniform float uShapeAlpha;
 uniform vec4 uScan;     // x, width, strength, -
 uniform sampler2D uText; // where page copy sits (r = coverage)
 uniform float uTextDim;
+uniform vec3 uPal[3];    // light tints (additive, on dark backgrounds)
+uniform vec3 uInk[2];    // ink tints (on light backgrounds)
+uniform float uPop;      // share of the particles that is drawn
+uniform sampler2D uTrail; // lens memory (r)
+uniform float uWarm;     // particles glow along the lens memory
+uniform vec3 uWarmCol;
 
 out vec2 vLocal;
 out float vHalfLen;
@@ -293,6 +306,17 @@ out vec3 vColor;
 out float vA;
 
 void main() {
+  // A sparser page simply leaves part of the particles undrawn (outside the
+  // clip volume, so they cost no fragments).
+  if (aSeed.x > uPop) {
+    gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+    vLocal = vec2(0.0);
+    vHalfLen = 0.0;
+    vRad = 1.0;
+    vColor = vec3(0.0);
+    vA = 0.0;
+    return;
+  }
   int c = gl_VertexID;
   vec2 corner = vec2(float(c & 1) * 2.0 - 1.0, float((c >> 1) & 1) * 2.0 - 1.0);
   vec2 pos = aPosVel.xy;
@@ -300,10 +324,11 @@ void main() {
   float rev = clamp(aInfo.x, 0.0, 1.0);
   float bri = aInfo.y;
   float depth = 0.35 + aSeed.w * 0.65;
+  float warm = uWarm > 0.0 ? texture(uTrail, clamp(pos / uView, 0.0, 1.0)).r * uWarm : 0.0;
 
   float sp = length(vel);
   vec2 dir = sp > 0.5 ? vel / sp : vec2(1.0, 0.0);
-  float rad = uSize * (0.55 + aSeed.y * 0.9) * mix(0.75 + 0.5 * depth, 1.15, rev);
+  float rad = uSize * (0.55 + aSeed.y * 0.9) * mix(0.75 + 0.5 * depth, 1.15, rev) * (1.0 + 0.45 * warm);
   float len = min(sp * uStreak, 96.0);
   float halfLen = len * 0.5;
   vec2 center = pos - dir * halfLen;
@@ -317,11 +342,8 @@ void main() {
   vRad = rad;
 
   float m = fract(aSeed.z + uHue);
-  vec3 cA = vec3(0.545, 0.361, 0.965);
-  vec3 cB = vec3(0.220, 0.741, 0.973);
-  vec3 cC = vec3(0.925, 0.470, 0.860);
-  vec3 base = mix(cA, cB, smoothstep(0.25, 0.75, m));
-  base = mix(base, cC, smoothstep(0.9, 1.0, m) * 0.75);
+  vec3 base = mix(uPal[0], uPal[1], smoothstep(0.25, 0.75, m));
+  base = mix(base, uPal[2], smoothstep(0.9, 1.0, m) * 0.75);
 
   float sq = (pos.x - uScan.x) / uScan.y;
   float scan = uScan.z > 0.0 ? exp(-sq * sq) * uScan.z * rev : 0.0;
@@ -340,11 +362,16 @@ void main() {
   a *= mix(1.0, dimTo, occ);
 
   if (uLight > 0.5) {
-    vec3 inkA = vec3(0.32, 0.17, 0.74);
-    vec3 inkB = vec3(0.02, 0.38, 0.64);
-    vec3 ink = mix(inkA, inkB, smoothstep(0.25, 0.75, m));
+    vec3 ink = mix(uInk[0], uInk[1], smoothstep(0.25, 0.75, m));
     col = mix(ink, ink * 0.55, rev);
     a *= 0.9;
+    // Where the cursor passed, ink turns a lighter golden honey (on a light
+    // page a glow cannot add light; a darker tint would read as a stain).
+    col = mix(col, mix(uInk[0], uWarmCol, 0.4), clamp(warm * 0.75, 0.0, 0.75));
+    a *= 1.0 + 0.6 * warm;
+  } else {
+    col = mix(col, uWarmCol, clamp(warm * 0.75, 0.0, 0.75));
+    a *= 1.0 + 1.6 * warm;
   }
   vColor = col;
   vA = clamp(a, 0.0, 1.0) * uAlpha;
@@ -358,11 +385,12 @@ in float vHalfLen;
 in float vRad;
 in vec3 vColor;
 in float vA;
+uniform float uSoft;     // 0 crisp dots .. 1 soft, bokeh-like motes
 out vec4 o;
 void main() {
   float dx = max(abs(vLocal.x) - vHalfLen, 0.0);
   float d = length(vec2(dx, vLocal.y)) / vRad;
-  float alpha = 1.0 - smoothstep(0.3, 1.0, d);
+  float alpha = mix(1.0 - smoothstep(0.3, 1.0, d), exp(-d * d * 3.2) * (1.0 - smoothstep(0.8, 1.0, d)), uSoft);
   float t = vHalfLen > 0.5 ? clamp((vLocal.x + vHalfLen) / (2.0 * vHalfLen), 0.0, 1.0) : 1.0;
   alpha *= mix(0.12, 1.0, t);
   alpha *= vA;

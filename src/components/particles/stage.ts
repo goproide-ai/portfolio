@@ -8,6 +8,7 @@
 import { GLParticles, TEX_W } from "./engine";
 import { TextOcclusion } from "./readability";
 import { buildScene, writePart, type BuiltScene, type Part } from "./shapes";
+import { NetLayer, type NetMode } from "./network";
 
 export type Layer = "back" | "front";
 
@@ -83,10 +84,57 @@ export interface FrameCtl {
   ink(v: boolean | null): void;
 }
 
+export type Rgb = [number, number, number];
+
+export interface Palette {
+  /** three tints for light particles (additive, on dark backgrounds), rgb 0..1 */
+  light: [Rgb, Rgb, Rgb];
+  /** two tints for dark ink (on light backgrounds) */
+  ink: [Rgb, Rgb];
+  /** what light particles warm up to along the cursor trail (see warmth) */
+  glow?: Rgb;
+}
+
+const DEFAULT_PALETTE: Palette = {
+  light: [
+    [0.545, 0.361, 0.965],
+    [0.22, 0.741, 0.973],
+    [0.925, 0.47, 0.86],
+  ],
+  ink: [
+    [0.32, 0.17, 0.74],
+    [0.02, 0.38, 0.64],
+  ],
+  glow: [1, 1, 1],
+};
+
+function packPalette(p: Palette): Float32Array {
+  return new Float32Array([...p.light[0], ...p.light[1], ...p.light[2], ...p.ink[0], ...p.ink[1]]);
+}
+
 export interface PageConfig {
   key: string;
   layer?: Layer;
   hue?: number;
+  /** particle colours (default: the site's violet/sky) */
+  palette?: Palette;
+  /** share of the particles that is drawn, 0..1 (a sparser, calmer field;
+   *  below 1 it is a density: the share on a 1440x900 screen at 32k particles) */
+  population?: number;
+  /** steady drift of loose particles, px/s^2 (e.g. a slow rise) */
+  drift?: [number, number];
+  /** scales the pointer forces (1 = default) */
+  mouseStrength?: number;
+  /** loose particles glow and warm up along the cursor trail, 0..1 */
+  warmth?: number;
+  /** seconds an ink/light switch takes to fade out (and again to fade in) */
+  inkFade?: number;
+  /** strength of the ripple a click sends through the particles (1 = default) */
+  clickStrength?: number;
+  /** 0 crisp dots .. 1 soft, bokeh-like motes */
+  softness?: number;
+  /** how much loose particles gather into nebula banks and lanes, 0 (even dust) .. 1 */
+  clump?: number;
   /** 0 wake, 1 scatter, 2 orbit */
   mouseMode?: 0 | 1 | 2;
   mouseRadius?: number;
@@ -109,8 +157,8 @@ export interface PageConfig {
   /** render as dark ink regardless of the site theme (light pages) */
   ink?: boolean;
   scenes: SceneDef[];
-  /** CPU overlay drawing connections */
-  network?: "neural" | "magnet";
+  /** canvas overlay: a living constellation (see network.ts) */
+  network?: NetMode;
   /** scroll/pointer source other than the main window (same-origin iframe) */
   frame?: () => HTMLIFrameElement | null;
   /** first appearance: sweep-in from left to right across [x0, x1] */
@@ -122,10 +170,40 @@ export interface PageConfig {
 }
 
 const DEFAULTS: Required<
-  Pick<PageConfig, "layer" | "hue" | "mouseMode" | "mouseRadius" | "flow" | "size" | "streak" | "freeAlpha" | "shapeAlpha" | "lens" | "memory" | "wander" | "clickFlash" | "textDim">
+  Pick<
+    PageConfig,
+    | "layer"
+    | "hue"
+    | "mouseMode"
+    | "mouseRadius"
+    | "flow"
+    | "size"
+    | "streak"
+    | "freeAlpha"
+    | "shapeAlpha"
+    | "lens"
+    | "memory"
+    | "wander"
+    | "clickFlash"
+    | "textDim"
+    | "population"
+    | "drift"
+    | "mouseStrength"
+    | "warmth"
+    | "clickStrength"
+    | "softness"
+    | "clump"
+  >
 > = {
+  softness: 0,
+  clump: 1,
   layer: "back",
   hue: 0.3,
+  population: 1,
+  drift: [0, 0],
+  mouseStrength: 1,
+  warmth: 0,
+  clickStrength: 1,
   mouseMode: 0,
   mouseRadius: 150,
   flow: [0.0016, 0.07, 190],
@@ -203,220 +281,6 @@ class Mixer {
   }
 }
 
-/* ------------------------------------------------------- network overlay */
-
-interface Node {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  ph: number;
-  act: number;
-}
-
-interface Signal {
-  from: number; // -1 = cursor
-  to: number;
-  fx: number;
-  fy: number;
-  t: number;
-  len: number;
-  depth: number;
-}
-
-class NetLayer {
-  nodes: Node[] = [];
-  signals: Signal[] = [];
-  spawn = 0;
-  mode: "neural" | "magnet" | null = null;
-  private ctx: CanvasRenderingContext2D | null;
-  private w = 1;
-  private h = 1;
-  private dpr = 1;
-  constructor(readonly canvas: HTMLCanvasElement) {
-    this.ctx = canvas.getContext("2d");
-  }
-  resize(w: number, h: number, dpr: number) {
-    this.w = w;
-    this.h = h;
-    this.dpr = dpr;
-    this.canvas.width = Math.round(w * dpr);
-    this.canvas.height = Math.round(h * dpr);
-  }
-  setMode(mode: "neural" | "magnet" | null, mobile: boolean) {
-    this.mode = mode;
-    this.signals = [];
-    const n = mode === "neural" ? (mobile ? 34 : 72) : mode === "magnet" ? (mobile ? 26 : 52) : 0;
-    this.nodes = Array.from({ length: n }, () => ({
-      x: Math.random() * this.w,
-      y: Math.random() * this.h,
-      vx: 0,
-      vy: 0,
-      ph: Math.random() * 100,
-      act: 0,
-    }));
-    this.clear();
-  }
-  clear() {
-    this.ctx?.clearRect(0, 0, this.canvas.width, this.canvas.height);
-  }
-  step(t: number, dt: number, m: MouseState, light: boolean, reduced: boolean, fade: number) {
-    const ctx = this.ctx;
-    if (!ctx || !this.mode) return;
-    const { w, h } = this;
-    const nodes = this.nodes;
-    const on = m.on * (m.present ? 1 : 0);
-    const mx = m.x;
-    const my = m.y;
-    const magnet = this.mode === "magnet";
-    const ring = Math.min(140, Math.max(80, w * 0.08));
-
-    if (!reduced) {
-      for (let i = 0; i < nodes.length; i++) {
-        const n = nodes[i];
-        const ax = Math.sin(t * 0.21 + n.ph) * 9 + Math.cos(t * 0.13 + n.ph * 1.7) * 7;
-        const ay = Math.cos(t * 0.17 + n.ph * 0.6) * 9 + Math.sin(t * 0.11 + n.ph * 2.3) * 7;
-        n.vx += (ax - n.vx) * dt * 0.8;
-        n.vy += (ay - n.vy) * dt * 0.8;
-        if (magnet && on > 0.02) {
-          const dx = mx - n.x;
-          const dy = my - n.y;
-          const d = Math.hypot(dx, dy) + 0.001;
-          const r = ring * (0.75 + 0.5 * ((n.ph * 7.3) % 1));
-          const pull = (d - r) * 3.2;
-          n.vx += ((dx / d) * pull + (-dy / d) * 120) * dt * on;
-          n.vy += ((dy / d) * pull + (dx / d) * 120) * dt * on;
-          n.vx *= 1 - dt * 1.6;
-          n.vy *= 1 - dt * 1.6;
-        }
-        n.x += n.vx * dt;
-        n.y += n.vy * dt;
-        if (n.x < -20) n.x += w + 40;
-        else if (n.x > w + 20) n.x -= w + 40;
-        if (n.y < -20) n.y += h + 40;
-        else if (n.y > h + 20) n.y -= h + 40;
-        n.act = Math.max(0, n.act - dt * 1.4);
-      }
-    }
-
-    const D = magnet ? Math.min(150, w * 0.12) : Math.min(175, Math.max(110, w * 0.13));
-    const Dc = magnet ? Math.max(w, h) : Math.min(280, Math.max(160, w * 0.2));
-
-    // Signals travel from the cursor along edges and hop onwards.
-    if (!magnet && on > 0.05 && !reduced) {
-      this.spawn -= dt;
-      if (this.spawn <= 0) {
-        this.spawn = 0.09 + Math.random() * 0.08;
-        const near: number[] = [];
-        for (let i = 0; i < nodes.length; i++) if (Math.hypot(nodes[i].x - mx, nodes[i].y - my) < Dc) near.push(i);
-        if (near.length && this.signals.length < 90) {
-          const to = near[(Math.random() * near.length) | 0];
-          this.signals.push({ from: -1, to, fx: mx, fy: my, t: 0, len: Math.hypot(nodes[to].x - mx, nodes[to].y - my), depth: 0 });
-        }
-      }
-    }
-    for (let s = this.signals.length - 1; s >= 0; s--) {
-      const sg = this.signals[s];
-      sg.t += (dt * 520) / Math.max(30, sg.len);
-      if (sg.t >= 1) {
-        const n = nodes[sg.to];
-        if (n) {
-          n.act = 1;
-          if (sg.depth < 4 && Math.random() < 0.72) {
-            let best = -1;
-            let tries = 0;
-            while (tries++ < 6) {
-              const j = (Math.random() * nodes.length) | 0;
-              if (j !== sg.to && j !== sg.from && Math.hypot(nodes[j].x - n.x, nodes[j].y - n.y) < D) {
-                best = j;
-                break;
-              }
-            }
-            if (best >= 0)
-              this.signals.push({ from: sg.to, to: best, fx: n.x, fy: n.y, t: 0, len: Math.hypot(nodes[best].x - n.x, nodes[best].y - n.y), depth: sg.depth + 1 });
-          }
-        }
-        this.signals.splice(s, 1);
-      }
-    }
-
-    // ---- draw
-    const dpr = this.dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    ctx.globalCompositeOperation = light ? "source-over" : "lighter";
-    const lineA = light ? "76, 29, 149" : "167, 139, 250";
-    const lineB = light ? "3, 105, 161" : "56, 189, 248";
-    ctx.lineWidth = 1;
-
-    if (!magnet) {
-      for (let i = 0; i < nodes.length; i++) {
-        const a = nodes[i];
-        for (let j = i + 1; j < nodes.length; j++) {
-          const b = nodes[j];
-          const dx = a.x - b.x;
-          const dy = a.y - b.y;
-          if (Math.abs(dx) > D || Math.abs(dy) > D) continue;
-          const d = Math.hypot(dx, dy);
-          if (d > D) continue;
-          const al = (1 - d / D) ** 2 * (0.16 + 0.5 * Math.max(a.act, b.act)) * fade;
-          if (al < 0.01) continue;
-          ctx.strokeStyle = `rgba(${lineA}, ${al})`;
-          ctx.beginPath();
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
-          ctx.stroke();
-        }
-      }
-    }
-    if (on > 0.02) {
-      for (let i = 0; i < nodes.length; i++) {
-        const n = nodes[i];
-        const d = Math.hypot(n.x - mx, n.y - my);
-        if (d > Dc) continue;
-        const al = (magnet ? 0.12 + 0.4 * (1 - Math.min(1, d / (ring * 3))) : (1 - d / Dc) * 0.7) * on * fade;
-        ctx.strokeStyle = `rgba(${lineB}, ${al})`;
-        ctx.beginPath();
-        ctx.moveTo(mx, my);
-        ctx.lineTo(n.x, n.y);
-        ctx.stroke();
-      }
-    }
-    for (const sg of this.signals) {
-      const to = nodes[sg.to];
-      if (!to) continue;
-      const x = sg.fx + (to.x - sg.fx) * sg.t;
-      const y = sg.fy + (to.y - sg.fy) * sg.t;
-      const tx = sg.fx + (to.x - sg.fx) * Math.max(0, sg.t - 0.18);
-      const ty = sg.fy + (to.y - sg.fy) * Math.max(0, sg.t - 0.18);
-      const g = ctx.createLinearGradient(tx, ty, x, y);
-      g.addColorStop(0, `rgba(${lineB}, 0)`);
-      g.addColorStop(1, light ? `rgba(${lineA}, ${0.9 * fade})` : `rgba(255, 255, 255, ${0.95 * fade})`);
-      ctx.strokeStyle = g;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.lineTo(x, y);
-      ctx.stroke();
-    }
-    ctx.lineWidth = 1;
-    for (const n of nodes) {
-      const r = 1.4 + n.act * 2.6;
-      ctx.fillStyle = light ? `rgba(${lineA}, ${(0.45 + 0.5 * n.act) * fade})` : `rgba(${n.act > 0.3 ? "255, 255, 255" : lineA}, ${(0.5 + 0.5 * n.act) * fade})`;
-      ctx.beginPath();
-      ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    if (on > 0.02) {
-      ctx.fillStyle = light ? `rgba(${lineA}, ${0.8 * on * fade})` : `rgba(255, 255, 255, ${0.9 * on * fade})`;
-      ctx.beginPath();
-      ctx.arc(mx, my, 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalCompositeOperation = "source-over";
-  }
-}
-
 /* ------------------------------------------------------------------ stage */
 
 export class ParticleStage {
@@ -486,6 +350,8 @@ export class ParticleStage {
   private textMo: MutationObserver | null = null;
   private ghostMo: MutationObserver | null = null;
   private motionQuery: MediaQueryList;
+  private palette = packPalette(DEFAULT_PALETTE);
+  private glowCol: Rgb = DEFAULT_PALETTE.glow ?? [1, 1, 1];
 
   constructor(readonly canvas: HTMLCanvasElement, readonly netCanvas: HTMLCanvasElement) {
     this.net = new NetLayer(netCanvas);
@@ -722,8 +588,9 @@ export class ParticleStage {
     this.clicks[k * 4] = x;
     this.clicks[k * 4 + 1] = y;
     this.clicks[k * 4 + 2] = 0;
-    this.clicks[k * 4 + 3] = 1;
+    this.clicks[k * 4 + 3] = Math.max(0, this.opt("clickStrength"));
     this.clickAge[k] = 0;
+    if (this.cfg.network) this.net.pulse(x, y);
     if (this.opt("clickFlash")) this.triggerFlash(0.3);
   }
 
@@ -761,10 +628,17 @@ export class ParticleStage {
       sharpen: s.sharpen ?? 0,
     }));
     this.mixer.reset(0);
+    const pal = next.palette ?? DEFAULT_PALETTE;
+    this.palette = packPalette(pal);
+    this.glowCol = pal.glow ?? [1, 1, 1];
     // A flash from the click that navigated here must not pull particles
     // into the previous page's shapes while the new ones are being built.
     this.flashStart = -99;
     this.sweep.start = -99;
+    // ...and its shock wave, still running, keeps no more than this page's
+    // strength (a calm page would otherwise open with a full-strength ring).
+    const cs = Math.max(0, next.clickStrength ?? DEFAULTS.clickStrength);
+    for (let c = 0; c < 4; c++) this.clicks[c * 4 + 3] = Math.min(this.clicks[c * 4 + 3], cs);
     this.inkOverride = null;
     this.lightNow = this.wantLight();
     this.modeFade = 1;
@@ -1104,14 +978,15 @@ export class ParticleStage {
     }
 
     // ---- light/ink mode changes fade through transparent
+    const inkFade = cfg.inkFade && !this.reduced ? 1 / cfg.inkFade : 0;
     if (this.wantLight() !== this.lightNow) {
-      this.modeFade = Math.max(0, this.modeFade - dt * 6);
+      this.modeFade = Math.max(0, this.modeFade - dt * (inkFade || 6));
       if (this.modeFade === 0) {
         this.lightNow = this.wantLight();
         this.applyLayer();
       }
     } else {
-      this.modeFade = Math.min(1, this.modeFade + dt * 4);
+      this.modeFade = Math.min(1, this.modeFade + dt * (inkFade || 4));
     }
 
     // ---- smoothing of controls
@@ -1170,6 +1045,9 @@ export class ParticleStage {
       flash: reduced || !this.ready ? 0 : flash,
       clicks: this.clicks,
       flow: reduced ? [flow[0] * fscale, 0, 0] : [flow[0] * fscale, flow[1], flow[2]],
+      drift: reduced ? [0, 0] : this.opt("drift"),
+      mouseK: this.opt("mouseStrength"),
+      clump: clamp(this.opt("clump"), 0, 1),
       teleport: reduced,
       sweep: [sweepX, 70],
     });
@@ -1178,11 +1056,19 @@ export class ParticleStage {
     // Additive light grows with particle density, so dense set-ups (high
     // tiers, small screens) dim each particle to keep the field from blowing
     // out. Reference: 32k particles on 1440x900.
-    const density = this.count / Math.max(1, this.w * this.h);
+    const full = this.count / Math.max(1, this.w * this.h);
+    // A sparse field (population < 1) keeps the density it has at the
+    // reference: a phone holds fewer particles, but on far less area.
+    const pop0 = clamp(this.opt("population"), 0, 1);
+    const pop = pop0 < 1 ? pop0 * Math.min(1, 0.0253 / full) : 1;
+    const density = full * pop;
     const dk = clamp(Math.pow(0.0253 / density, 0.4), 0.6, 1);
     const dks = clamp(Math.pow(0.0253 / density, 0.25), 0.72, 1);
+    const soft = clamp(this.opt("softness"), 0, 1);
     gl.render({
-      size: this.opt("size") * (this.mobile ? 1.15 : 1),
+      // phones get slightly larger dots to stay visible; soft motes are
+      // already large and would turn into blotches
+      size: this.opt("size") * (this.mobile ? 1.15 - 0.35 * soft : 1),
       streak: reduced ? 0 : this.opt("streak"),
       hue: this.opt("hue"),
       light: this.isLight,
@@ -1191,9 +1077,14 @@ export class ParticleStage {
       shapeAlpha: this.opt("shapeAlpha") * dks,
       scan: this.scanU,
       textDim: this.opt("textDim"),
+      palette: this.palette,
+      pop,
+      warm: clamp(this.opt("warmth"), 0, 1),
+      warmCol: this.glowCol,
+      soft,
     });
 
-    if (cfg.network) this.net.step(this.t, dt, m, this.isLight, reduced, this.revealMul);
+    if (cfg.network) this.net.step(this.t, dt, m, this.isLight, reduced, this.revealMul, reduced ? 0 : sd);
 
     if (this.ready && !this.readyFired) {
       this.readyFired = true;
@@ -1239,26 +1130,54 @@ export class ParticleStage {
     const sy = th / this.h;
     const R = this.opt("lens") * (this.mobile ? 0.8 : 1);
     const m = this.mouse;
-    c.globalCompositeOperation = "lighter";
+    // The memory keeps the brightest value seen ("lighten"), not a sum: summed
+    // every frame, a resting lens saturated into a flat disc with a hard rim,
+    // so shapes showed up inside a clean circle like a clipping bug. Taking the
+    // maximum keeps the soft profile, and a moving lens leaves a fading wake.
+    // (Opaque grey stops: with "lighten" a translucent white would still
+    // add up frame after frame; an opaque grey gives exactly max(old, new).)
+    c.globalCompositeOperation = "lighten";
+    const grey = (v: number) => {
+      const q = Math.round(clamp(v, 0, 1) * 255);
+      return `rgb(${q},${q},${q})`;
+    };
     const blob = (x: number, y: number, r: number, a: number) => {
-      if (a <= 0.003) return;
+      if (a <= 0.01) return;
       const g = c.createRadialGradient(x * sx, y * sy, 0, x * sx, y * sy, r * sx);
-      g.addColorStop(0, `rgba(255,255,255,${a})`);
-      g.addColorStop(0.55, `rgba(255,255,255,${a * 0.6})`);
-      g.addColorStop(1, "rgba(255,255,255,0)");
+      // a soft bell: full in the middle, fading over the outer half, no rim
+      g.addColorStop(0, grey(a));
+      g.addColorStop(0.25, grey(a * 0.92));
+      g.addColorStop(0.5, grey(a * 0.62));
+      g.addColorStop(0.72, grey(a * 0.3));
+      g.addColorStop(0.88, grey(a * 0.1));
+      g.addColorStop(1, "rgb(0,0,0)");
       c.fillStyle = g;
       c.beginPath();
       c.arc(x * sx, y * sy, r * sx, 0, Math.PI * 2);
       c.fill();
     };
-    if (m.on > 0.01) blob(m.x, m.y, R, 0.42 * m.on * Math.min(1, dt * 60));
-    // Autonomous lens while nobody is steering (always on touch screens).
+    // A soft core with lobes drifting around it: the patch of focus keeps
+    // changing its outline, so it reads as a living lens rather than a disc.
+    const t = this.reduced ? 0 : this.t;
+    const lens = (x: number, y: number, r: number, a: number, seed: number) => {
+      blob(x, y, r * 0.78, a);
+      for (let i = 0; i < 5; i++) {
+        const ph = seed + i * 2.39996;
+        const ang = ph + t * (0.21 + 0.06 * i) * (i % 2 ? 1 : -1) + 0.7 * Math.sin(t * 0.29 + ph * 1.7);
+        const d = r * (0.36 + 0.2 * Math.sin(t * 0.41 + ph * 2.3));
+        const rr = r * (0.5 + 0.16 * Math.sin(t * 0.35 + ph * 0.8));
+        blob(x + Math.cos(ang) * d, y + Math.sin(ang) * d * 0.9, rr, a * (0.62 + 0.18 * Math.sin(t * 0.5 + ph)));
+      }
+    };
+    if (m.on > 0.01) lens(m.x, m.y, R * 1.2, m.on, 0.7);
+    // Autonomous lens while nobody is steering (always on touch screens): a
+    // broad, faint drift of focus rather than a second cursor.
     const idle = !m.present || m.idle > 5;
     if (this.opt("wander") && idle && !this.reduced) {
-      const t = this.t * 0.11 + this.wanderSeed;
-      const x = this.w * (0.5 + 0.38 * Math.sin(t * 1.3) * Math.cos(t * 0.47));
-      const y = this.h * (0.5 + 0.34 * Math.sin(t * 0.9 + 1.1));
-      blob(x, y, R * 1.15, 0.2 * Math.min(1, dt * 60));
+      const wt = this.t * 0.11 + this.wanderSeed;
+      const x = this.w * (0.5 + 0.38 * Math.sin(wt * 1.3) * Math.cos(wt * 0.47));
+      const y = this.h * (0.5 + 0.34 * Math.sin(wt * 0.9 + 1.1));
+      lens(x, y, R * 1.5, 0.5, 3.1);
     }
     c.globalCompositeOperation = "source-over";
   }
