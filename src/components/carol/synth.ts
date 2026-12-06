@@ -181,11 +181,16 @@ const LEAD_IN = 0.1;
  */
 const LATE = 0.08;
 /**
- * A play-through whose start moves waits for the worker that works out start
- * phases to come up (see CarolEngine.waiting()), but for no longer than this
- * after the worker was started (seconds): one that has not answered by then
- * is left to come up while the music plays, and if the first notes need
- * start phases meanwhile, the main thread works them out after all.
+ * A worker that works out start phases (see CarolEngine.startWorker()) and
+ * still owes some is given up on once it has sent nothing back for this
+ * long (seconds) of play, each tick counting for no more than 0.1 s of it:
+ * on time, the main thread was free to take any answer already sent, so the
+ * silence is the worker's own, while a page that holds the main thread for
+ * a second at a time also holds back answers sent long before (there, a
+ * worker quiet for good is given up on after about 30 such ticks). The main
+ * thread then works out what is left itself, in slices (see
+ * CarolEngine.schedulePlan()), as it does at once for a worker that fails
+ * to load or throws.
  */
 const WORKER_WAIT = 3;
 
@@ -1083,9 +1088,127 @@ class Session {
   }
 }
 
+// ─── Start phases of re-struck tines ──────────────────────────────────────
+
 /**
- * Works out the start phases of re-struck tines at one sample rate (see CarolEngine.strikePhases()), for
- * the engine itself or in the worker it starts (see CarolEngine.startWorker() and serveTuner()).
+ * The start phases of the re-struck tines at the two sample rates nearly
+ * every device plays at, chosen ahead of time (see
+ * CarolEngine.strikePhases() for how, and what they achieve): for each tine
+ * in the order it comes in the arrangement, the phase each of its four
+ * partials starts in, in steps of 5 degrees (two digits each). `made` is the
+ * fingerprint of what they were chosen for (see fingerprint()): once that
+ * changes, the table is left alone and the phases are worked out live, as
+ * they are at any other sample rate.
+ */
+const STRIKE_TABLE: Partial<Record<number, { made: string; steps: string }>> = {
+  44100: {
+    made: "i2e1so",
+    steps: `
+      66153648 48610626 35447006 28603353 42340331 08176711 31481149 60232327 35693426 15012251
+      09153648 20290626 71421034 15441403 00064927 67153648 11610726 60447106 53603453 30340532
+      04176949 69484149 65231027 43696026 23014951 31153648 25280626 39421135 08646158 66153648
+      70570657 08610626 35065146 06447006 68272100 21603353 66132757 55340331 33340047 00176648
+      67554201 31481149 47156762 28232327 22306263 43693426 64511954 41022252 06153648 41570657
+      17290526 12425146 68420935 25643653 12451303 00143752 63064927 29183768 69625914 50153648
+      68560657 66610726 34055147 37447106 39262101 30603453 08122758 09340431 08330048 10166811
+      17544202 32484149 04156762 32231027 49306263 11696026 19141954 21024952 31153648 68570657
+      25280526 38425147 39411035 53643754 08646158 02090253 52414103 11271564 52452954 65684544
+      69520235 64400524 53120950 55182600 06541117 31025553 00707032 39530235 36335100 71561439
+      45176151 44157030 70530235 64400527 56120952 54172501 06541117 23025553 00707032
+    `,
+  },
+  48000: {
+    made: "7p8jze",
+    steps: `
+      33684605 67672107 29692433 64666937 65654438 23674764 51046508 38065710 66093843 55444052
+      30684606 67672110 71612738 03550103 44492457 33684605 35672106 67692432 30666936 32654436
+      63674762 51042708 38062110 66110143 54446752 29684605 70672109 71612737 49066502 33684605
+      61442411 35672107 47114823 66692433 59623436 28666937 46345748 29654438 33010960 60674764
+      53526701 54046508 53694450 38065710 31041628 68093843 20115826 58443152 32684607 48432411
+      02672111 27104823 03612740 29416155 09550104 27446823 44492457 15646332 68332066 33684605
+      60442411 33672106 47094823 63692432 57603436 26666936 44325748 28654438 31710960 59674764
+      51496701 49042708 53694450 37052110 31041628 69430243 20115860 58046752 29684607 57442411
+      70662111 37114823 68592739 39425955 49066502 44580129 54117126 12356769 65184463 01563156
+      36381356 33292352 30634630 40327034 50564063 69472363 12714022 56371357 39652719 65275016
+      16564954 67563518 27371357 37292352 71634630 40316934 50564063 69472363 25714026
+    `,
+  },
+};
+
+/** Where a music box tine sits between the ears: a tiny stereo spread by pitch, like the comb of a music box. */
+function boxPan(midi: number): number {
+  return clamp((midi - 81) / 36, -0.22, 0.22);
+}
+
+/**
+ * A fingerprint of what start phases are chosen for: every music box note
+ * (line, pitch, time, length, level, release and place between the ears; for
+ * those struck again, the envelope of each partial, damper and all), the
+ * partials' ratios and levels, the lead's send to the room, and the room
+ * itself, by the energy of each 50 ms of the first 400 ms of each channel of
+ * its impulse response (every 8th sample), to three figures. That tells any
+ * change to how the room is made, while the last bits by which Math.exp()
+ * may differ between browsers never show. How box() shapes a strike (its
+ * 2 ms attack, the run-up in silence) is not in it: a change there calls for
+ * a new table.
+ */
+function fingerprint(events: readonly Ev[], ir: readonly Float32Array[], sr: number): string {
+  // FNV-1a over whole numbers: each quantity rounded (a note's time and length to 0.1 ms, its level to a
+  // thousandth, its place to 0.0001, the envelopes and constants to a millionth, the room's energies to
+  // three figures) and fed in as one 32-bit word. Formatting the numbers as text, and reading every
+  // sample of the room, made the first call (before the browser has optimized it) two to three times as
+  // long, several ms of the engine's construction.
+  let h = 0x811c9dc5;
+  const mix = (x: number) => {
+    h = Math.imul(h ^ (Number.isFinite(x) ? Math.round(x) : -1), 0x01000193);
+  };
+  for (const x of [...RATIOS, ...PARTIALS, DAMP_EARLY, DAMP_TAU, SEND.lead]) mix(x * 1e6);
+  for (const e of events) {
+    if (e.kind !== "box") continue;
+    mix(e.voice.charCodeAt(0));
+    mix(e.midi);
+    mix(e.t * 1e4);
+    mix(e.dur * 1e4);
+    mix(e.vel * 1e3);
+    mix((e.rel ?? -1) * 1e4);
+    mix(boxPan(e.midi) * 1e4);
+    if (e.prev) {
+      for (let k = 0; k < RATIOS.length; k++) {
+        const s = tine(e, k);
+        mix(s.tau * 1e6);
+        mix(s.rel * 1e6);
+        mix(s.end * 1e6);
+        mix(s.damp * 1e6);
+      }
+    }
+  }
+  const block = Math.round(0.05 * sr);
+  for (const ch of ir) {
+    for (let b = 0; b < 8; b++) {
+      let sum = 0;
+      for (let i = b * block; i < (b + 1) * block; i += 8) sum += ch[i] * ch[i];
+      const exp = Math.floor(Math.log10(sum));
+      mix(exp);
+      mix(Math.round(sum * 10 ** (2 - exp)));
+    }
+  }
+  return (h >>> 0).toString(36);
+}
+
+/** The start phases (radians, by partial) of the re-struck tines among these events, if STRIKE_TABLE holds them for these events and this room. */
+function tabledPhases(events: readonly Ev[], ir: readonly Float32Array[], sr: number): Map<Ev, number[]> | null {
+  const table = STRIKE_TABLE[sr];
+  if (!table || table.made !== fingerprint(events, ir, sr)) return null;
+  const tines = events.filter((e) => e.prev);
+  const groups = table.steps.trim().split(/\s+/);
+  if (groups.length !== tines.length || groups.some((g) => g.length !== 2 * RATIOS.length)) return null;
+  return new Map(tines.map((e, i) => [e, RATIOS.map((_, k) => (Number(groups[i].slice(2 * k, 2 * k + 2)) * Math.PI) / 36)]));
+}
+
+/**
+ * Works out the start phases of re-struck tines at a sample rate STRIKE_TABLE does not cover (see
+ * CarolEngine.strikePhases()), for the engine itself or in the worker it starts (see
+ * CarolEngine.startWorker() and serveTuner()).
  */
 class Tuner {
   /** the partials worked out so far of tines begun step by step (see CarolEngine.plan()) */
@@ -1156,9 +1279,9 @@ class Tuner {
 
   /**
    * partialPhase()'s judgement, once the model has heard the run at each instant (and the next note struck
-   * fresh). It goes in steps too: the first few times it runs, before the browser has optimized it, the
-   * whole of it took up to 5.4 ms of the main thread at 44.1 kHz (headless Chromium, 1x), and a slice
-   * that ran into it went on to 10 ms.
+   * fresh). It goes in steps too: the first few times it ran on the main thread at 44.1 kHz (headless
+   * Chromium, 1x, before STRIKE_TABLE took that rate over), before the browser had optimized it, the whole
+   * of it took up to 5.4 ms, and a slice that ran into it went on to 10 ms.
    */
   private *choose(e: Ev, k: number, notes: Ev[], heard: number[][], x: Ev | undefined, fresh: number[][]): Generator<void, number> {
     const N = notes.length;
@@ -1295,15 +1418,17 @@ export class CarolEngine {
   private readonly ir: AudioBuffer;
   private readonly noise: AudioBuffer;
   private readonly plucks = new Map<number, AudioBuffer>();
-  /** start phases of re-struck tines, worked out once per context (the impulse response depends on its sample rate) */
+  /** start phases of re-struck tines, from STRIKE_TABLE or worked out once per context (the impulse response depends on its sample rate) */
   private readonly strikes = new Map<Ev, number[]>();
+  /** STRIKE_TABLE held every start phase this context needs (see strikePhases()) */
+  private readonly tabled: boolean;
   /** the impulse response's two channels, as sounding() reads them */
   private readonly irData: Float32Array[];
-  /** works the start phases out (see strikePhases()), here or in the worker's copy of it (see startWorker()) */
+  /** works the start phases out where STRIKE_TABLE has none (see strikePhases()), here or in the worker's copy of it (see startWorker()) */
   private readonly tuner: Tuner;
   /** an offline render works a start phase out when a note needs it; a live context never does (see plan()) */
   private readonly offline: boolean;
-  /** the re-struck tines, in the order the worker numbers them */
+  /** the re-struck tines, in the order STRIKE_TABLE lists them and the worker numbers them */
   private readonly restruck = this.arr.events.filter((e) => e.prev);
   /**
    * The start phases a live context still has to work out: the re-struck tines in the order they will be
@@ -1316,11 +1441,13 @@ export class CarolEngine {
   /** when the worker was started (performance.now()), and how long it took to send start phases back (ms) */
   private workerFrom = 0;
   private workerUp: number | null = null;
+  /** seconds the worker has owed start phases without sending any, over the ticks since its last answer (see WORKER_WAIT) */
+  private workerQuiet = 0;
   /** the re-struck tines the current play-through's first notes need, which its first tick waits for (see play()) */
   private needed: Ev[] = [];
   /** the partial plan() is working out, step by step (null: none under way) */
   private work: { e: Ev; steps: Generator<void, number> } | null = null;
-  /** re-struck tines placed before their start phases were worked out, and so struck at phase 0 (for tests) */
+  /** re-struck tines struck at phase 0 because their start phases were not worked out yet, or were placed too late to start in them (see box()) (for tests) */
   private unphased = 0;
   private session: Session | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -1367,7 +1494,10 @@ export class CarolEngine {
     this.tuner = new Tuner(this.irData, ctx.sampleRate, this.strikes);
     this.noise = whiteNoise(ctx);
     this.offline = "startRendering" in ctx;
-    if (!this.offline) {
+    const table = tabledPhases(this.arr.events, this.irData, ctx.sampleRate);
+    this.tabled = table !== null;
+    if (table) for (const [e, phases] of table) this.strikes.set(e, phases);
+    else if (!this.offline) {
       this.planFrom(0);
       if (!this.startWorker()) this.schedulePlan();
     }
@@ -1401,9 +1531,16 @@ export class CarolEngine {
    * Whatever must be ready before the first notes holds the first tick back
    * the same way, and the start just moves: here, the start phases of the
    * re-struck tines that the first placement can reach (MAX_AHEAD from the
-   * bar line we come in on), which go to the head of the queue (see plan()
-   * and startWorker()). The engine has usually worked out all of them long
-   * before; from the top the first one is 4 s away.
+   * bar line we come in on). At 44.1 and 48 kHz they are all known before
+   * the first play() (see strikePhases()), and nothing waits. At any other
+   * rate they go to the head of the queue (see plan() and startWorker()); the
+   * rest are not waited for, and one placed before its phases are in is
+   * struck at phase 0 (see phasesFor()). From the top the first re-struck
+   * tine is 4.2 s in, beyond the first placement, so nothing is waited for
+   * there; but once the start has moved, the horizon is MAX_AHEAD (see
+   * tick()), and the tick that places that tine can come 1.2 s after the new
+   * start, which on a busy page is sooner than the worker's first answers get
+   * through (see startWorker()).
    */
   play(fadeIn: number) {
     if (this.session) return;
@@ -1532,6 +1669,7 @@ export class CarolEngine {
       ahead: this.ahead,
       dropped: this.dropped,
       unphased: this.unphased,
+      phases: this.tabled ? "table" : "worked out live",
       phasesLeft: this.queue.length,
       worker: this.worker ? (this.workerUp === null ? "starting" : `up after ${Math.round(this.workerUp)} ms`) : "none",
       entries: this.entries.slice(),
@@ -1550,11 +1688,17 @@ export class CarolEngine {
     const gap = now - this.lastTick;
     this.lastTick = now;
     this.ahead = gap > 0.06 && gap < 5 ? Math.min(MAX_AHEAD, Math.max(this.ahead, gap * 1.6)) : Math.max(HORIZON, this.ahead * 0.995);
+    // a worker that owes start phases and has gone quiet is given up on (see WORKER_WAIT); a late tick
+    // counts for no more than 0.1 s of its silence, as its answers may have waited behind the same stall
+    if (this.worker && this.queue.length) {
+      this.workerQuiet += Math.min(gap, 0.1);
+      if (this.workerQuiet > WORKER_WAIT) this.dropWorker();
+    }
     if (this.fresh) {
       // the first notes wait for the start phases they need (see play()), worked out here meanwhile if
-      // there is no worker to do it, or it has not come up within WORKER_WAIT
-      if (this.waiting(now)) {
-        if (!this.worker || this.workerLate()) this.plan(PHASE_SLICE);
+      // there is no worker to do it
+      if (this.waiting()) {
+        if (!this.worker) this.plan(PHASE_SLICE);
         return;
       }
       // the first placement: with less than half the lead-in left, the start moves (see play())
@@ -1663,23 +1807,9 @@ export class CarolEngine {
     this.queue = queue;
   }
 
-  /**
-   * The current play-through's first notes are still waiting for start phases (see play()). A start that
-   * moves (the first tick came late) also waits for the worker to come up, for WORKER_WAIT at most: it
-   * places MAX_AHEAD at once, so the tines just past that come due within a second or two, and a worker
-   * not yet up would leave them at phase 0. (In headless Chromium, with this site's particles and snow
-   * taking about a second a frame, the worker took 2 to 3 s to send its first start phases back.) A
-   * start on time does not wait: the tines past MAX_AHEAD are then nearly 3 s away.
-   */
-  private waiting(now: number): boolean {
-    if (!this.fresh || this.session === null) return false;
-    if (this.needed.some((e) => !this.strikes.has(e))) return true;
-    return this.until - now < LEAD_IN / 2 && this.worker !== null && this.workerUp === null && !this.workerLate();
-  }
-
-  /** The worker has not sent anything back within WORKER_WAIT of being started. */
-  private workerLate(): boolean {
-    return this.workerUp === null && performance.now() - this.workerFrom > WORKER_WAIT * 1000;
+  /** The current play-through's first notes are still waiting for start phases (see play()). */
+  private waiting(): boolean {
+    return this.fresh && this.session !== null && this.needed.some((e) => !this.strikes.has(e));
   }
 
   /**
@@ -1694,7 +1824,7 @@ export class CarolEngine {
       this.plan(deadline && !deadline.didTimeout ? Math.min(PHASE_SLICE, deadline.timeRemaining()) : PHASE_SLICE);
       this.schedulePlan();
     };
-    if (this.waiting(this.ctx.currentTime) && typeof MessageChannel === "function") {
+    if (this.waiting() && typeof MessageChannel === "function") {
       const channel = new MessageChannel();
       channel.port1.onmessage = () => {
         channel.port1.close();
@@ -1769,12 +1899,29 @@ export class CarolEngine {
   }
 
   /**
-   * Has a worker work the queued start phases out, off the main thread, and post each tine's back as soon
-   * as it has them (see serveTuner(): the worker runs this module too). A page that draws every frame can
-   * leave the main thread no idle time at all: in headless Chromium, where this site's particles and snow
-   * took about a second a frame, the slices of plan() got 4 ms every 2 s, and the re-struck tines of the
-   * first minutes went out at phase 0. Without workers, or if this one fails, plan() does the work after
-   * all.
+   * At a sample rate STRIKE_TABLE does not cover, has a worker work the queued start phases out, off the
+   * main thread, and post each tine's back as soon as it has them (see serveTuner(): the worker runs this
+   * module too). A page that draws every frame can leave the main thread no idle time at all: in headless
+   * Chromium, where this site's particles and snow took about a second a frame, every idle callback timed
+   * out with no idle time to offer, the slices of plan() got 4 ms every 1 to 2 s, and in the first minute
+   * 86 re-struck tines went out at phase 0 while the start phases of 11 were worked out. These figures, and
+   * those that follow, were taken at 44.1 kHz before the table, on a loaded four-core machine: they move
+   * with its load, and the work grows with the sample rate (the room's echo is that many samples longer).
+   * With the worker, on a real AudioContext in headless Chromium with nothing else on the page, its first
+   * start phases were in
+   * about 0.05 to 0.1 s after it was started and all 109 within about 1.2 s (with the page and the worker 4
+   * and 6 times slower, about 0.13 to 0.85 s and all within 4.3 and 5.3 s), and no re-struck tine went out
+   * at phase 0; starting it took the main thread about 1 ms (4 to 11 ms at 6 times slower), and no task
+   * that took its answers used more than about 1.5 ms of it (about 6 ms at 6 times slower). On the site's
+   * home page, with the particles and snow drawing as above, the main thread took the first answers 3.3 to
+   * 5.9 s after starting the worker, by when the first notes of a play-through from the top had been
+   * placed, and 2 to 5 of the first re-struck tines went out at phase 0 (10 with the page 4 times slower),
+   * with the sound of the damper alone: at such rates, on such a page, that is how the medley starts (and
+   * the tines after them were chosen against strikes that went out otherwise). Once every tine is in, the
+   * worker is let go. Without workers, or once this one fails (an error event: its script did not load, or
+   * it threw) or goes quiet (see WORKER_WAIT), plan() does what is left, in idle slices: with the worker's
+   * script withheld, on the same page with nothing else on it, all 109 were in about 4 s after the engine
+   * was made, no slice took more than about 5.5 ms of the main thread, and no tine went out at phase 0.
    */
   private startWorker(): boolean {
     if (typeof Worker !== "function") return false;
@@ -1785,17 +1932,20 @@ export class CarolEngine {
       return false;
     }
     worker.onmessage = ({ data }: MessageEvent<TunerReply>) => this.tuned(data);
-    worker.onerror = () => {
-      worker.terminate();
-      if (this.worker !== worker) return;
-      this.worker = null;
-      this.schedulePlan();
-    };
+    worker.onerror = () => (this.worker === worker ? this.dropWorker() : worker.terminate());
     const ir = this.irData.map((c) => c.slice());
     worker.postMessage({ sampleRate: this.ctx.sampleRate, ir, order: this.order() } satisfies TunerAsk, ir.map((c) => c.buffer));
     this.worker = worker;
     this.workerFrom = performance.now();
+    this.workerQuiet = 0;
     return true;
+  }
+
+  /** Lets the worker go, once it has sent every start phase, or fails, or has gone quiet; plan() does whatever it left. */
+  private dropWorker() {
+    this.worker?.terminate();
+    this.worker = null;
+    this.schedulePlan();
   }
 
   /** The queue, by the worker's numbers for the re-struck tines. */
@@ -1806,16 +1956,19 @@ export class CarolEngine {
   /** A re-struck tine's start phases, from the worker. */
   private tuned({ i, phases }: TunerReply) {
     this.workerUp ??= performance.now() - this.workerFrom;
+    this.workerQuiet = 0;
     const e = this.restruck[i];
     this.strikes.set(e, phases);
     const at = this.queue.indexOf(e);
     if (at >= 0) this.queue.splice(at, 1);
+    if (!this.queue.length) this.dropWorker();
   }
 
   /**
-   * The start phases box() strikes a re-struck tine in. Offline they are worked out on the spot; live,
-   * only what plan() has worked out ahead is used, and a tine it has not reached yet is struck at phase
-   * 0 (the damper alone) rather than late.
+   * The start phases box() strikes a re-struck tine in. From STRIKE_TABLE they are all there from the
+   * start; otherwise, offline they are worked out on the spot, and live only what has been worked out
+   * ahead (by the worker, or plan()) is used, and a tine not reached yet is struck at phase 0 (the damper
+   * alone) rather than late.
    */
   private phasesFor(e: Ev): number[] | undefined {
     const known = this.strikes.get(e);
@@ -1829,9 +1982,16 @@ export class CarolEngine {
     const ctx = this.ctx;
     const f = hz(e.midi);
     const level = LEVEL.box * e.vel;
-    const phases = e.prev ? this.phasesFor(e) : undefined;
-    // a tiny stereo spread by pitch, like the comb of a music box
-    const out = panner(ctx, clamp((e.midi - 81) / 36, -0.22, 0.22));
+    let phases = e.prev ? this.phasesFor(e) : undefined;
+    // A partial runs up to its phase from up to one period before the strike. If that would be before
+    // the block the audio thread may be rendering already (one block of 128 frames from currentTime on:
+    // a note placed at the last moment after a stall), it would start at once in whatever phase that
+    // makes, so the tine is struck at phase 0 instead, as one with no phases yet is.
+    if (phases?.some((ph, k) => at - ph / (2 * Math.PI * f * RATIOS[k]) < ctx.currentTime + 128 / ctx.sampleRate)) {
+      phases = undefined;
+      this.unphased++;
+    }
+    const out = panner(ctx, boxPan(e.midi));
     out.connect(s.bus.lead);
     let live = 0;
     for (let k = 0; k < RATIOS.length; k++) {
