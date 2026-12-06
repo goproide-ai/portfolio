@@ -1160,6 +1160,19 @@ export class ParticleStage {
     }
   }
 
+  /**
+   * The web over the particles (if the page has one) moves on a frame and is
+   * drawn, on its own canvas. `reveal`: how far the particles are called
+   * into a shape, 0..1.
+   */
+  private stepNet(dt: number, m: MouseState, reduced: boolean, sd: number, reveal: number) {
+    if (!this.cfg.network) return;
+    this.net.snowy = this.snowing;
+    // (particles called into a shape have left their orbit rings)
+    this.net.orbit = 1 - clamp(reveal, 0, 1);
+    this.net.step(this.t, dt, m, this.isLight, reduced, this.revealMul, reduced ? 0 : sd);
+  }
+
   private frame(now: number, skipDraw = false) {
     const gl = this.gl;
     if (!gl) return;
@@ -1485,7 +1498,11 @@ export class ParticleStage {
     });
     this.snowAfresh = false;
 
-    if (skipDraw) return;
+    if (skipDraw) {
+      // (the web has its own canvas: it moves on all the same)
+      this.stepNet(dt, m, reduced, sd, pa[0] + (pb[0] - pa[0]) * this.mixer.mix);
+      return;
+    }
     // Additive light grows with particle density, so dense set-ups (high
     // tiers, small screens) dim each particle to keep the field from blowing
     // out. Reference: 32k particles on 1440x900.
@@ -1526,10 +1543,7 @@ export class ParticleStage {
     // (with population 0 that render cleared the canvas)
     if (empty) this.emptyShown = true;
 
-    if (cfg.network) {
-      this.net.snowy = this.snowing;
-      this.net.step(this.t, dt, m, this.isLight, reduced, this.revealMul, reduced ? 0 : sd);
-    }
+    this.stepNet(dt, m, reduced, sd, pa[0] + (pb[0] - pa[0]) * this.mixer.mix);
 
     if (this.ready && !this.readyFired) {
       this.readyFired = true;

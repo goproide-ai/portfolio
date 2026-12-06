@@ -1,9 +1,11 @@
 "use client";
 
 /**
- * Contact: every loose particle is drawn to the cursor and orbits it, with
- * live connection lines. When the visitor pauses (or points at the email
- * button) the particles settle into the email address itself.
+ * Contact: every loose particle is drawn to the cursor and orbits it, over a
+ * fine web that covers the whole background, parts around the orbit and
+ * lights up along the way the cursor goes. When the visitor pauses (or
+ * points at the email button) the particles settle into the email address
+ * itself.
  */
 
 import { useEffect } from "react";
@@ -45,7 +47,7 @@ export default function ContactParticles() {
       memory: 0.8,
       wander: false,
       clickFlash: true,
-      network: "magnet",
+      network: "mesh",
       scenes: [
         { id: "orbit", reveal: 0, lens: 0, sigma: 0, sharpen: 0, parts: () => [] },
         {
