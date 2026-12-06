@@ -4,10 +4,12 @@ import Image from "next/image";
 import { useCallback, useRef } from "react";
 import WorksParticles from "@/components/particles/scenes/WorksParticles";
 
-const links: Record<string, { url: string; label: string }> = {
+// video: the card's badge reads "▶ VIDEO" (otherwise "↗ LINK")
+const links: Record<string, { url: string; label: string; video?: boolean }> = {
+  node: { url: "https://www.instagram.com/reel/Dgh8v_XSW9K/", label: "영상 보기", video: true },
   sleev: { url: "https://www.behance.net/gallery/239009133/Sleev", label: "Behance 케이스 스터디" },
-  "ai-exp": { url: "https://www.youtube.com/watch?v=oZDkLkrygvk", label: "영상 보기" },
-  gems: { url: "https://www.youtube.com/watch?v=1iHAZERgGQc", label: "영상 보기" },
+  "ai-exp": { url: "https://www.youtube.com/watch?v=oZDkLkrygvk", label: "영상 보기", video: true },
+  gems: { url: "https://www.youtube.com/watch?v=1iHAZERgGQc", label: "영상 보기", video: true },
 };
 
 const projects = [
@@ -20,7 +22,7 @@ const projects = [
     awards: [],
     img: "/pptx/node.webp",
     imgBg: "black" as const,
-    role: "Design Directing",
+    role: "Design Directing 100%",
   },
   {
     id: "sleev",
@@ -203,7 +205,7 @@ export default function Works() {
                       <span className="absolute top-3 right-3 font-mono text-[11px] text-[#8a8a8a] bg-[#0a0a0a]/80 px-2 py-0.5 text-right whitespace-pre-line leading-4">{p.category}</span>
                       {p.id in links && (
                         <span className="absolute bottom-3 left-3 z-10 inline-flex items-center gap-1 px-2 py-1 bg-[#8B5CF6] text-[#fafafa] text-xs font-medium">
-                          {links[p.id].url.includes("youtube") ? "▶ VIDEO" : "↗ LINK"}
+                          {links[p.id].video ? "▶ VIDEO" : "↗ LINK"}
                         </span>
                       )}
                     </div>
@@ -222,7 +224,7 @@ export default function Works() {
                       <span className="absolute top-3 right-3 font-mono text-[11px] text-[#8a8a8a] bg-[#0a0a0a]/80 px-2 py-0.5 text-right whitespace-pre-line leading-4">{p.category}</span>
                       {p.id in links && (
                         <span className="absolute bottom-3 left-3 z-10 inline-flex items-center gap-1 px-2 py-1 bg-[#8B5CF6] text-[#fafafa] text-xs font-medium">
-                          {links[p.id].url.includes("youtube") ? "▶ VIDEO" : "↗ LINK"}
+                          {links[p.id].video ? "▶ VIDEO" : "↗ LINK"}
                         </span>
                       )}
                     </div>
