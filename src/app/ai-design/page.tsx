@@ -62,7 +62,7 @@ export default function AIDesign() {
             </h2>
             <div className="space-y-px">
               {[
-                { year: "2026", title: "국무총리 자문위원 — 공공누리집 UI/UX 위원회 (정부24 · 코레일+ · 홈택스)" },
+                { year: "2026", title: "국무총리 자문위원" },
                 { year: "2026", title: "행정안전부 범정부 UX/UI 혁신단 자문위원" },
                 { year: "2026", title: "서울시 서초구 공공디자인 자문위원" },
                 { year: "2026–2025", title: "산업통상부 정부 R&D 과제 기획/선정위원" },
