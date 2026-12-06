@@ -73,7 +73,9 @@ export default function SnowOverlay() {
       scene.setActive(active, isSnow);
       return;
     }
-    if (!active || loadingRef.current) return;
+    // (hydration renders the server's theme, Christmas: a visitor in another
+    // theme, already on <html>, does not load the engine for that moment)
+    if (!active || loadingRef.current || !document.documentElement.classList.contains("theme-christmas")) return;
     loadingRef.current = true;
     import("./snow")
       .then(({ SnowScene }) => {

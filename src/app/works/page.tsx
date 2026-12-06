@@ -6,7 +6,7 @@ import WorksParticles from "@/components/particles/scenes/WorksParticles";
 
 // video: the card's badge reads "▶ VIDEO" (otherwise "↗ LINK")
 const links: Record<string, { url: string; label: string; video?: boolean }> = {
-  node: { url: "https://www.instagram.com/reel/Dgh8v_XSW9K/", label: "영상 보기", video: true },
+  node: { url: "https://youtu.be/XWC5lpBEZ9Y", label: "영상 보기", video: true },
   sleev: { url: "https://www.behance.net/gallery/239009133/Sleev", label: "Behance 케이스 스터디" },
   "ai-exp": { url: "https://www.youtube.com/watch?v=oZDkLkrygvk", label: "영상 보기", video: true },
   gems: { url: "https://www.youtube.com/watch?v=1iHAZERgGQc", label: "영상 보기", video: true },

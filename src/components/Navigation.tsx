@@ -36,7 +36,8 @@ const CAROL_CSS = `
 `;
 
 /**
- * Plays or stops the Christmas carols (shown only in the Christmas theme).
+ * Plays or stops the Christmas carols (shown only in the Christmas theme:
+ * globals.css hides it in the others, from the first paint on).
  * The Sleev page lays a light nav over its page, so there the toggle takes
  * that page's dark ink instead of the usual grey and white. (That page
  * inks the rest of the nav inline; data-carol-toggle keeps it off the
@@ -96,8 +97,10 @@ export default function Navigation() {
           SUNGCHAN KO
         </Link>
 
-        {/* Desktop Nav (768 px is already full: the links close up a little there to make room for the carol toggle) */}
-        <div className={`hidden md:flex items-center ${isSnow ? "gap-5 lg:gap-8" : "gap-8"}`}>
+        {/* Desktop Nav (768 px is already full: in the Christmas theme the links
+            close up a little there to make room for the carol toggle; globals.css
+            keys that to the theme on <html>, so the first paint has it right) */}
+        <div className="nav-links hidden md:flex items-center gap-8">
           {navItems.map((item) => (
             <Link
               key={item.href}
@@ -122,12 +125,12 @@ export default function Navigation() {
               )}
             </Link>
           ))}
-          {isSnow && <CarolToggle onSleev={onSleev} />}
+          <CarolToggle onSleev={onSleev} />
         </div>
 
         {/* Mobile: the carol toggle sits just left of the hamburger */}
         <div className="md:hidden flex items-center">
-          {isSnow && <CarolToggle onSleev={onSleev} />}
+          <CarolToggle onSleev={onSleev} />
           <button
             className="md:hidden flex flex-col items-center justify-center gap-1.5 p-3"
             onClick={() => setMobileOpen(!mobileOpen)}

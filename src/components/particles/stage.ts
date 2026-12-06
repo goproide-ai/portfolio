@@ -69,6 +69,13 @@ export interface MouseState {
   moved: boolean;
 }
 
+/**
+ * Where snow gathered into shapes is (FrameCtl.gather): "forming" while its
+ * front sweeps across them, "held" once they are whole, "releasing" while
+ * they let go of the snow; "none" otherwise.
+ */
+export type GatherPhase = "none" | "forming" | "held" | "releasing";
+
 export interface FrameCtl {
   readonly t: number;
   readonly dt: number;
@@ -87,7 +94,37 @@ export interface FrameCtl {
   gate(g: number, base: number, lens?: number): void;
   glow(g: number, v: number): void;
   readonly joints: Float32Array;
+  /** snow is falling behind this page (the Christmas theme) */
+  readonly snow: boolean;
   flash(hold?: number): void;
+  /**
+   * The snow gathers into the shapes of `scene`: a front sweeping from x0
+   * to x1 (viewport px) pulls the particles in from where they are, crisp,
+   * as the intro does; they hold for `hold` seconds, then let go one by one
+   * and fall as snow again. Asked again while they are formed (or letting
+   * go), they hold on for `hold` seconds from now. Only while it snows, and
+   * not with reduced motion.
+   */
+  gather(scene: number, x0: number, x1: number, hold: number): void;
+  /** how far the gathering has got (live: it follows gather() at once) */
+  readonly gathered: GatherPhase;
+  /**
+   * Snow gathered into shapes that is still forming or whole holds on for
+   * at least `hold` seconds from now (from when it is whole, if it is still
+   * forming), e.g. while the visitor rests the pointer on it. Unlike
+   * gather(), it leaves the pointer's parting alone, and once the shapes
+   * let go of the snow it does nothing.
+   */
+  holdGather(hold: number): void;
+  /**
+   * The page's own snowfall takes over from shapes that held the particles
+   * (another page's, another scene's, the other themes'): for the next few
+   * seconds what they let go of leaves them at once, unseen, and fades in
+   * again spread across the screen, so the snow lies evenly at once instead
+   * of the shapes lingering, or falling as a curtain, where they were. Only
+   * while it snows, and not with reduced motion.
+   */
+  refill(): void;
   pulse(x: number, y: number, strength?: number): void;
   /** a bright scan bar sweeping over revealed shapes: x, width, strength */
   scan(x: number, width: number, strength: number): void;
@@ -143,6 +180,40 @@ function packPalette(p: Palette): Float32Array {
   return new Float32Array([...p.light[0], ...p.light[1], ...p.light[2], ...p.ink[0], ...p.ink[1]]);
 }
 
+/**
+ * A page's own snowfall in the Christmas theme (the Home's heavy snow): how
+ * its loose particles fall and look there. Unset fields keep the theme's
+ * calm snowfall (SNOW below).
+ */
+export interface SnowLook {
+  /** loose flakes drawn per 10,000 px² of screen, whatever the particle
+   *  count (instead of a fixed share of the particles) */
+  density?: number;
+  /** size of a loose flake relative to a shape particle */
+  size?: number;
+  /** 0..1: how much a flake's size and brightness follow its depth (far
+   *  ones small and dim, near ones large and bright; their fall already
+   *  follows it) */
+  depth?: number;
+  /** a falling flake sways sideways by up to this many px (near ones most) */
+  sway?: number;
+  /** steady fall of loose particles, px/s² (scaled by depth) */
+  fall?: number;
+  /** how much faster near flakes fall than depth alone gives: the fall
+   *  scales with depth^(1 + parallax) */
+  parallax?: number;
+  /** brightness of the nearest flakes, 0..1 (with `depth`; the far ones get
+   *  a seventh of it) */
+  alpha?: number;
+  /** the air while it snows: flow field scale (1/px), speed, strength */
+  flow?: [number, number, number];
+  /** share of the shape particles that glint warm, 0..1 */
+  glints?: number;
+  /** the page answers clicks itself (see FrameCtl.gather): while it snows,
+   *  no intro sweep, click ripple or click flash */
+  quiet?: boolean;
+}
+
 export interface PageConfig {
   key: string;
   layer?: Layer;
@@ -195,6 +266,8 @@ export interface PageConfig {
   inkBlend?: "multiply" | "normal";
   /** 0 plain particles .. 1 twinkling star glints and soft orbs of light */
   sparkle?: number;
+  /** this page's own snowfall in the Christmas theme */
+  snow?: SnowLook;
   scenes: SceneDef[];
   /** canvas overlay: a living constellation (see network.ts) */
   network?: NetMode;
@@ -281,6 +354,11 @@ const SNOW_PACKED = packPalette(SNOW_PALETTE);
 const TIERS = [12288, 20480, 32768, 49152, 73728, 98304, 131072];
 /** seconds a click wave runs (the glint light in DRAW_VS fades out just before) */
 const CLICK_LIFE = 2.2;
+/** a gathering: seconds its front takes across the shapes, and the particles take to let go */
+const GATHER_SWEEP = 1.35;
+const GATHER_RELEASE = 3.2;
+/** seconds a page's snow takes over from shapes (FrameCtl.refill): what they let go of meanwhile turns up spread out */
+const REFILL_WINDOW = 3;
 
 function clamp(v: number, a: number, b: number) {
   return v < a ? a : v > b ? b : v;
@@ -409,6 +487,18 @@ export class ParticleStage {
   private flashStart = -99;
   private flashHold = 0.25;
   private sweep = { x0: 0, x1: 0, start: -99, dur: 1.3 };
+  /** the snow gathered into a scene's shapes (scene -1: none; see
+   *  FrameCtl.gather); px, py: where the pointer was when it was asked for,
+   *  open: the parting's way back in, 0..1 */
+  private gath = { scene: -1, start: 0, x0: 0, x1: 0, releaseAt: 0, px: 0, py: 0, open: 1 };
+  /** the gathering's phase as of the last frame (copy comes and goes with it) */
+  private gathPhase: GatherPhase = "none";
+  /** the page's snow takes over from shapes until then (FrameCtl.refill) */
+  private refillUntil = -1;
+  /** the theme has just turned to snow on a quiet page, or a quiet page has
+   *  just been arrived at in the snow: the loose particles start again spread
+   *  out (this frame) */
+  private snowAfresh = false;
   private revealMul = 0;
   private perf = { acc: 0, n: 0, since: 0, settled: false, before: 0 };
   private frameWin: Window | null = null;
@@ -691,7 +781,7 @@ export class ParticleStage {
   }
 
   private click(x: number, y: number) {
-    if (this.reduced) return;
+    if (this.reduced || this.quiet) return;
     const k = this.clickHead;
     this.clickHead = (k + 1) % 4;
     this.clicks[k * 4] = x;
@@ -720,6 +810,68 @@ export class ParticleStage {
   /** snow is falling: the Christmas theme, on pages behind the content */
   private get snowing() {
     return this.snowNow && this.cfg.layer !== "front";
+  }
+
+  /** the page answers clicks itself while it snows (see SnowLook.quiet) */
+  private get quiet() {
+    return this.snowing && !!this.cfg.snow?.quiet;
+  }
+
+  /**
+   * ...so no click wave or flash carries over into it from the click that
+   * brought it (a nav link, a theme button): a wave still running would
+   * sweep its snow into arcs, a flash hold the shapes it lets go of.
+   */
+  private hushClicks() {
+    if (!this.quiet) return;
+    for (let c = 0; c < 4; c++) this.clicks[c * 4 + 3] = 0;
+    this.flashStart = -99;
+    this.sweep.start = -99;
+  }
+
+  /** share of the loose particles drawn as snow */
+  private freePop() {
+    const d = this.cfg.snow?.density;
+    if (d === undefined) return SNOW_FREE_POP;
+    return clamp((d * this.w * this.h) / 1e4 / Math.max(1, this.count), 0.005, 1);
+  }
+
+  private startGather(scene: number, x0: number, x1: number, hold: number) {
+    if (this.reduced || !this.snowing || !this.ready || scene < 0 || scene >= this.cfg.scenes.length) return;
+    const g = this.gath;
+    const t = this.t;
+    hold = Math.max(0, hold);
+    // A pointer resting where it clicked would hold a hole open in the
+    // shapes it gathered: the parting waits until it moves on.
+    g.px = this.rawMouse.x;
+    g.py = this.rawMouse.y;
+    g.open = 0;
+    if (g.scene === scene && t < g.releaseAt + GATHER_RELEASE) {
+      // formed, or still forming, or letting go: hold on (from when it is whole)
+      g.releaseAt = Math.max(t, g.start + GATHER_SWEEP) + hold;
+      return;
+    }
+    g.scene = scene;
+    g.start = t;
+    g.x0 = x0 - 60;
+    g.x1 = x1 + 60;
+    g.releaseAt = t + GATHER_SWEEP + hold;
+  }
+
+  private gatherPhase(): GatherPhase {
+    const g = this.gath;
+    if (g.scene < 0 || !this.snowing || this.reduced) return "none";
+    const t = this.t;
+    if (t >= g.releaseAt + GATHER_RELEASE) return "none";
+    if (t >= g.releaseAt) return "releasing";
+    return t < g.start + GATHER_SWEEP ? "forming" : "held";
+  }
+
+  private holdGather(hold: number) {
+    const p = this.gatherPhase();
+    if (p !== "forming" && p !== "held") return;
+    const g = this.gath;
+    g.releaseAt = Math.max(g.releaseAt, Math.max(this.t, g.start + GATHER_SWEEP) + Math.max(0, hold));
   }
 
   setConfig(cfg: PageConfig | null) {
@@ -754,6 +906,8 @@ export class ParticleStage {
     // into the previous page's shapes while the new ones are being built.
     this.flashStart = -99;
     this.sweep.start = -99;
+    this.gath.scene = -1;
+    this.refillUntil = -1;
     // ...and its shock wave, still running, keeps no more than this page's
     // strength (a calm page would otherwise open with a full-strength ring).
     const cs = Math.max(0, next.clickStrength ?? DEFAULTS.clickStrength);
@@ -764,6 +918,11 @@ export class ParticleStage {
     // page starts in the final state, at full alpha
     this.snowNow = this.snowy;
     this.modeFade = 1;
+    this.hushClicks();
+    // (a quiet page arrived at in the snow starts its snow evenly spread,
+    // unseen, as when the theme turns to snow: not in the shapes or lanes
+    // the last page left the particles in; a first page starts so anyway)
+    this.snowAfresh = this.t > 0 && this.quiet && !this.reduced;
     this.text.schedule(this.t + 0.25);
     this.attachFrame();
     this.applyLayer();
@@ -951,7 +1110,8 @@ export class ParticleStage {
     // Pages hide their DOM text once the particles carry it.
     this.text.schedule(this.t + 0.15);
     const intro = this.cfg.intro?.();
-    if (intro && !this.reduced) {
+    // (a quiet page in the snow starts out snowing)
+    if (intro && !this.reduced && !this.quiet) {
       this.sweep = { x0: intro.x0 - 60, x1: intro.x1 + 60, start: this.t, dur: 1.35 };
       this.flashStart = this.t;
       this.flashHold = 1.35 + (intro.hold ?? 1.1);
@@ -1105,6 +1265,8 @@ export class ParticleStage {
     if (this.text.update(this.t, sy, this.w, this.h, Math.abs(this.scrollVel) > 40)) gl.uploadText(this.text.canvas);
 
     // ---- page logic
+    // (read live: a page that asks for a gathering sees it at once)
+    const phaseNow = () => this.gatherPhase();
     const ctl: FrameCtl = {
       t: this.t - this.cfgStart,
       dt,
@@ -1133,8 +1295,21 @@ export class ParticleStage {
         if (g >= 0 && g < 16) this.glowT[g] = v;
       },
       joints: this.joints,
+      snow: this.snowing,
       flash: (hold = 0.3) => {
         this.triggerFlash(hold);
+      },
+      gather: (scene: number, x0: number, x1: number, hold: number) => {
+        this.startGather(scene, x0, x1, hold);
+      },
+      get gathered() {
+        return phaseNow();
+      },
+      holdGather: (hold: number) => {
+        this.holdGather(hold);
+      },
+      refill: () => {
+        if (this.snowing && !this.reduced) this.refillUntil = this.t + REFILL_WINDOW;
       },
       pulse: (x: number, y: number) => {
         this.click(x, y);
@@ -1171,6 +1346,12 @@ export class ParticleStage {
         this.lightNow = this.wantLight();
         this.snowNow = this.snowy;
         this.applyLayer();
+        // (snow gathered into the shapes does not outlast the snow)
+        if (!this.snowing) this.gath.scene = -1;
+        this.hushClicks();
+        // (out of sight now: a quiet page's snow starts evenly spread, not
+        // where the other theme's dust lay or a click wave swept it)
+        this.snowAfresh = this.quiet && !this.reduced;
       }
     } else {
       this.modeFade = Math.min(1, this.modeFade + dt * (inkFade || 4));
@@ -1201,6 +1382,40 @@ export class ParticleStage {
       const e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
       sweepX = this.sweep.x0 + (this.sweep.x1 - this.sweep.x0) * e;
     }
+    // Snow gathered into a scene's shapes: its front (eased out, so the snow
+    // takes off at the click), how far the release has got, and the scene
+    // (+1; 0 none).
+    const gather: [number, number, number, number] = [0, 70, 0, 0];
+    const gs = this.gath;
+    if (gs.scene >= 0) {
+      if (!this.snowing || this.reduced || this.t >= gs.releaseAt + GATHER_RELEASE) gs.scene = -1;
+      else {
+        const u = clamp((this.t - gs.start) / GATHER_SWEEP, 0, 1);
+        const e = 1 - (1 - u) * (1 - u);
+        gather[0] = gs.x0 + (gs.x1 - gs.x0) * e;
+        gather[2] = clamp((this.t - gs.releaseAt) / GATHER_RELEASE, 0, 1);
+        gather[3] = gs.scene + 1;
+      }
+    }
+    // Copy that comes and goes with a gathering (the Christmas Home's lines
+    // and buttons) has faded in or out a moment after its phase changes: map
+    // the copy again then, so the snow is dimmed behind what shows and only there.
+    const phase = this.gatherPhase();
+    if (phase !== this.gathPhase) {
+      this.gathPhase = phase;
+      this.text.schedule(this.t + 0.9);
+    }
+    // (the parting comes back in once the pointer has moved on from where it clicked)
+    let partGate = 1;
+    if (gs.scene >= 0) {
+      if (gs.open === 0 && Math.hypot(raw.x - gs.px, raw.y - gs.py) > 24) gs.open = 0.001;
+      if (gs.open > 0) gs.open = Math.min(1, gs.open + dt * 2.5);
+      partGate = gs.open;
+    }
+    // this page's own snowfall, if it has one
+    const look = this.snowing ? this.cfg.snow : undefined;
+    // ...taking over from shapes (FrameCtl.refill)
+    const refillOn = this.snowing && !this.reduced && this.t < this.refillUntil ? 1 : 0;
 
     const pa = this.paramsFor(this.mixer.a);
     const pb = this.paramsFor(this.mixer.b);
@@ -1224,7 +1439,7 @@ export class ParticleStage {
     const reduced = this.reduced;
     const mm = this.opt("mouseMode");
     // Snow sways rather than swirls.
-    if (this.snowing) flow = [flow[0], flow[1] * 0.8, Math.min(flow[2], 70)];
+    if (this.snowing) flow = look?.flow ?? [flow[0], flow[1] * 0.8, Math.min(flow[2], 70)];
     // Orbit rings: about the same few hundred ring particles whatever the
     // tier (a fixed share would turn the rings into solid hoops on big ones).
     const full0 = this.count * clamp(this.opt("population"), 0, 1);
@@ -1251,11 +1466,12 @@ export class ParticleStage {
       flash: reduced || !this.ready ? 0 : flash,
       clicks: this.clicks,
       flow: reduced ? [flow[0] * fscale, 0, 0] : [flow[0] * fscale, flow[1], flow[2]],
-      drift: reduced ? [0, 0] : this.opt("drift"),
+      drift: reduced ? [0, 0] : look?.fall !== undefined ? [0, look.fall] : this.opt("drift"),
+      fallPow: 1 + Math.max(0, look?.parallax ?? 0),
       mouseK: this.opt("mouseStrength"),
       clump: clamp(this.opt("clump"), 0, 1),
       orbit,
-      part: [qa[0] * partOn, qb[0] * partOn, qa[1], qb[1]],
+      part: [qa[0] * partOn * partGate, qb[0] * partOn * partGate, qa[1], qb[1]],
       // (the eased pointer trails a quick sweep by tens of px: a path must
       // open where the pointer is)
       partAt: [raw.x + this.partVel.x * lead, raw.y + this.partVel.y * lead],
@@ -1264,7 +1480,10 @@ export class ParticleStage {
       partOn: reduced ? 0 : this.partIn,
       teleport: reduced,
       sweep: [sweepX, 70],
+      gather,
+      refill: [refillOn, look && !reduced ? 1 : 0, this.snowAfresh ? 1 : 0],
     });
+    this.snowAfresh = false;
 
     if (skipDraw) return;
     // Additive light grows with particle density, so dense set-ups (high
@@ -1298,8 +1517,10 @@ export class ParticleStage {
       soft,
       time: reduced ? 0 : this.t,
       sparkle: clamp(this.cfg.sparkle ?? 0, 0, 1),
-      freePop: this.snowing ? SNOW_FREE_POP : 1,
-      freeSize: this.snowing ? SNOW_FREE_SIZE : 1,
+      freePop: this.snowing ? this.freePop() : 1,
+      freeSize: this.snowing ? (look?.size ?? SNOW_FREE_SIZE) : 1,
+      snow: look ? [clamp(look.depth ?? 0, 0, 1), reduced ? 0 : Math.max(0, look.sway ?? 0), clamp(look.glints ?? 0, 0, 1), clamp(look.alpha ?? 0.8, 0, 1)] : [0, 0, 0, 0],
+      refillOn,
       clicks: this.clicks,
     });
     // (with population 0 that render cleared the canvas)
@@ -1522,6 +1743,21 @@ export class ParticleStage {
 
   /** for debugging and QA */
   get info() {
-    return { count: this.count, tier: this.tier, dpr: this.dpr, ready: this.ready, scene: this.mixer.target, key: this.cfg.key, idle: this.emptyShown };
+    const g = this.gath;
+    return {
+      count: this.count,
+      tier: this.tier,
+      dpr: this.dpr,
+      ready: this.ready,
+      scene: this.mixer.target,
+      key: this.cfg.key,
+      idle: this.emptyShown,
+      snowing: this.snowing,
+      // seconds into the gathering and until it lets go (null: none)
+      gather: g.scene < 0 ? null : { scene: g.scene, age: +(this.t - g.start).toFixed(2), release: +(g.releaseAt - this.t).toFixed(2) },
+      phase: this.gatherPhase(),
+      // seconds the snow still takes over from shapes (0: not now)
+      refill: +Math.max(0, this.refillUntil - this.t).toFixed(2),
+    };
   }
 }

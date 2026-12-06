@@ -33,6 +33,9 @@ export interface SimUniforms {
   flow: [number, number, number];
   /** steady drift of loose particles, px/s^2 */
   drift: [number, number];
+  /** the drift scales with depth^fallPow (1: in proportion to depth; more:
+   *  near particles fall faster still, as near snow does) */
+  fallPow: number;
   /** scales the pointer forces */
   mouseK: number;
   /** 0 evenly spread .. 1 nebula banks and lanes */
@@ -53,6 +56,15 @@ export interface SimUniforms {
    *  within a tenth of a second (`mouseOn` eases in over half a second) */
   partOn: number;
   teleport: boolean;
+  /** snow gathered into a scene's shapes: sweep front x (px), its softness
+   *  (px), release 0..1, scene + 1 (0: none) */
+  gather: [number, number, number, number];
+  /** a page's own snowfall: the snow is taking over from shapes (1: what
+   *  they let go of turns up spread across the screen), snow falling out
+   *  at the bottom comes back in somewhere new (1), and every loose
+   *  particle starts again somewhere new (1, for one frame: the theme has
+   *  just turned to snow, out of sight, or the page has just been arrived at) */
+  refill: [number, number, number];
 }
 
 export interface DrawUniforms {
@@ -82,6 +94,12 @@ export interface DrawUniforms {
   /** share of the loose particles that is drawn, and their size */
   freePop: number;
   freeSize: number;
+  /** a page's own snowfall: depth 0..1 (size and brightness follow it),
+   *  sway (px), share of warm glints among the shape particles, brightness
+   *  of the nearest flakes 0..1 */
+  snow: [number, number, number, number];
+  /** a page's snow is taking over from shapes (SimUniforms.refill[0]) */
+  refillOn: number;
   /** click waves (4 x vec4: x, y, age, strength) */
   clicks: Float32Array;
 }
@@ -366,6 +384,7 @@ export class GLParticles {
     gl.uniform4fv(L("uClicks"), u.clicks);
     gl.uniform3f(L("uFlow"), u.flow[0], u.flow[1], u.flow[2]);
     gl.uniform2f(L("uDrift"), u.drift[0], u.drift[1]);
+    gl.uniform1f(L("uFallPow"), u.fallPow);
     gl.uniform1f(L("uMouseK"), u.mouseK);
     gl.uniform1f(L("uClump"), u.clump);
     gl.uniform4f(L("uOrbit"), u.orbit[0], u.orbit[1], u.orbit[2], u.orbit[3]);
@@ -375,6 +394,8 @@ export class GLParticles {
     gl.uniform2fv(L("uPartPath"), u.partPath);
     gl.uniform1f(L("uPartOn"), u.partOn);
     gl.uniform1f(L("uTeleport"), u.teleport ? 1 : 0);
+    gl.uniform4f(L("uGather"), u.gather[0], u.gather[1], u.gather[2], u.gather[3]);
+    gl.uniform3f(L("uRefill"), u.refill[0], u.refill[1], u.refill[2]);
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.trailTex);
@@ -430,6 +451,8 @@ export class GLParticles {
     gl.uniform1f(L("uSparkle"), u.sparkle);
     gl.uniform1f(L("uFreePop"), u.freePop);
     gl.uniform1f(L("uFreeSize"), u.freeSize);
+    gl.uniform4f(L("uSnow"), u.snow[0], u.snow[1], u.snow[2], u.snow[3]);
+    gl.uniform1f(L("uRefillOn"), u.refillOn);
     gl.uniform4fv(L("uClicks"), u.clicks);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.textTex);

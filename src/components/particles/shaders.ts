@@ -115,6 +115,7 @@ uniform float uFlash;
 uniform vec4 uClicks[4];           // x, y, age (s), strength
 uniform vec3 uFlow;                // scale (1/px), speed, strength (px/s^2)
 uniform vec2 uDrift;               // steady drift of loose particles (px/s^2)
+uniform float uFallPow;            // ... scaled by depth^uFallPow (near snow falls faster)
 uniform float uMouseK;             // scales the pointer forces
 uniform float uClump;              // 0 evenly spread dust .. 1 nebula banks and lanes
 uniform vec4 uOrbit;               // orbit rings: share of particles that join, clearing, glow, -
@@ -124,6 +125,8 @@ uniform vec4 uPartX;               // parting: push (px) in scene A, B; floor (p
 uniform vec2 uPartPath[4];         // where the pointer was over the last half second, newest first
 uniform float uPartOn;             // the pointer's presence for the parting's push (comes and goes at once; uMouseOn eases)
 uniform float uTeleport;           // reduced motion: snap to targets
+uniform vec4 uGather;              // snow gathered into a scene's shapes (Christmas Home): sweep front x (px), its softness (px), release 0..1, scene + 1 (0: none)
+uniform vec3 uRefill;              // a page's own snowfall: x the snow takes over from shapes (what they let go of turns up spread across the screen), y snow falling out at the bottom comes back in somewhere new, z every loose particle starts again somewhere new (this frame: the theme has just turned to snow, out of sight, or the page has just been arrived at)
 
 ${NOISE}
 
@@ -176,9 +179,23 @@ void main() {
   float sweep = 1.0 - smoothstep(uSweep.x - uSweep.y, uSweep.x + uSweep.y, target.x);
   float flash = uFlash * sweep * inside;
 
+  // Gathering (the Christmas Home): a front sweeping from left to right
+  // pulls the snow into the shapes, crisp, as the intro's flash does. On
+  // release each particle lets go at its own moment and falls as snow
+  // again, keeping the shape's look until it has fallen clear of it.
+  // Unlike the flash it leaves the parting on.
+  float gat = 0.0;
+  float fallOut = 0.0;
+  if (has && scene == int(uGather.w + 0.5) - 1) {
+    float front = 1.0 - smoothstep(uGather.x - uGather.y, uGather.x + uGather.y, target.x);
+    float at = fract(aSeed.y * 17.9 + aSeed.w * 3.7) * 0.55;
+    gat = front * (1.0 - smoothstep(at, at + 0.25, uGather.z)) * inside;
+    if (uGather.z > 0.0) fallOut = front * inside * (1.0 - smoothstep(0.72, 1.0, uGather.z));
+  }
+
   // Diffusion: gaussian jitter around the target that collapses as sigma -> 0.
-  // The lens and a flash both "denoise" locally.
-  float sigma = prm.z * (1.0 - clamp(prm.w * trail * g.y, 0.0, 1.0)) * (1.0 - flash);
+  // The lens, a flash and a gathering all "denoise" locally.
+  float sigma = prm.z * (1.0 - clamp(prm.w * trail * g.y, 0.0, 1.0)) * (1.0 - flash) * (1.0 - gat);
   if (has && sigma > 0.5) {
     float r = sqrt(-2.0 * log(max(aSeed.y, 1e-4)));
     float th = 6.2831853 * aSeed.z + uTime * (0.35 + aSeed.w * 0.5);
@@ -198,6 +215,7 @@ void main() {
   if (has) {
     w = max(prm.x * g.x, prm.y * trail * g.y);
     w = max(w, flash * max(g.x, g.y));
+    w = max(w, gat * max(g.x, g.y));
     w = clamp(w * vis, 0.0, 1.0);
   }
 
@@ -229,14 +247,18 @@ void main() {
   // ---- forces
   vec4 fn = flowNoise(p * uFlow.x + aSeed.zw * 0.08, uTime * uFlow.y);
   vec2 acc = (fn.xy - fn.zw * 0.42 * uClump) * uFlow.z * depth * (1.0 - 0.85 * w) * (1.0 - 0.9 * min(orbit * 4.0, 1.0));
-  acc += uDrift * depth * (1.0 - w);
+  acc += uDrift * pow(depth, uFallPow) * (1.0 - w);
   // Large-scale cloud density for free particles (stored in the brightness
   // slot while a particle is loose): bright banks and dark lanes.
   float cloud = mix(0.55, smoothstep(-0.45, 0.65, snoise(vec3(p * 0.0011, uTime * 0.025 + 7.0))), uClump);
 
   vec2 toT = target - p;
   float dist = length(toT);
-  acc += toT * (18.0 + 78.0 * w) * w;
+  // (a gathering pulls on the snow as firmly as the parting's spring, and
+  // damps it critically (below): the flakes fly straight in from across the
+  // screen and settle in place instead of swinging past the letters)
+  float spring = mix((18.0 + 78.0 * w) * w, 198.0 * w, gat);
+  acc += toT * spring;
   acc += vec2(-toT.y, toT.x) * 0.8 * w * smoothstep(24.0, 320.0, dist);
 
   // Parting: a pointer passing through a shape opens a path, as the first
@@ -275,7 +297,7 @@ void main() {
                    min(segDist(p, uPartPath[1], uPartPath[2]), segDist(p, uPartPath[2], uPartPath[3])));
     // (a pointer that has just left still holds them while they close)
     firm = (1.0 - smoothstep(reach, 1.3 * reach, dz)) * held * min(uMouseOn * 4.0, 1.0);
-    acc += toT * max(198.0 - (18.0 + 78.0 * w) * w, 0.0) * firm;
+    acc += toT * max(198.0 - spring, 0.0) * firm;
     vec2 push = (nq + vec2(-nq.y, nq.x) * 0.35) * (u * u * partX.x * 198.0 * part.x * uPartOn * held);
     float floorY = partX.y > 0.0 ? partX.y - uScroll : 1.0e9;
     if (push.y > 0.0) push.y *= clamp((floorY - p.y) / (0.07 * reach), 0.0, 1.0);
@@ -317,8 +339,9 @@ void main() {
     acc += (dc / rc) * ring * c.w * 15000.0 * exp(-c.z * 2.0);
   }
 
-  // (particles a pointer is parting take the first hero's damping)
-  float damp = pow(mix(mix(0.965, 0.84, w), 0.82, firm), dt * 60.0);
+  // (particles a pointer is parting take the first hero's damping; a
+  // gathering's spring is damped critically)
+  float damp = pow(mix(mix(mix(0.965, 0.84, w), 0.63, gat), 0.82, firm), dt * 60.0);
   v = (v + acc * dt) * damp;
   float sp = length(v);
   if (sp > 2800.0) v *= 2800.0 / sp;
@@ -335,7 +358,13 @@ void main() {
   if (w < 0.03 && orbit < 0.05) {
     float m = 40.0;
     if (p.x < -m) p.x += uView.x + 2.0 * m; else if (p.x > uView.x + m) p.x -= uView.x + 2.0 * m;
-    if (p.y < -m) p.y += uView.y + 2.0 * m; else if (p.y > uView.y + m) p.y -= uView.y + 2.0 * m;
+    if (p.y < -m) p.y += uView.y + 2.0 * m;
+    else if (p.y > uView.y + m) {
+      p.y -= uView.y + 2.0 * m;
+      // (a page's own snowfall comes back in at the top somewhere new: snow
+      // a shape let go of in one place spreads over the whole sky again)
+      if (uRefill.y > 0.5) p.x = fract(aSeed.z * 91.7 + aSeed.x * 37.3 + uTime * 0.618034) * uView.x;
+    }
   }
 
   float rs = 1.0 - exp(-dt * 5.0);
@@ -351,14 +380,36 @@ void main() {
     rs = 1.0;
   }
 
-  float rev = mix(aInfo.x, w, rs);
+  // A gathering flake keeps its snow look on the way in and turns into the
+  // shape as it lands (part of the snow is not drawn while loose: that part
+  // only shows up as it arrives); one let go keeps the shape's look until
+  // it has fallen clear of it.
+  float wl = gat > 0.0 ? w * mix(1.0, 1.0 - smoothstep(40.0, 300.0, dist), gat) : w;
+  wl = max(wl, fallOut * (1.0 - smoothstep(16.0, 170.0, dist)));
+  // (below 0: fading in where a refill put it, see below; that fade is slower)
+  float rev = mix(aInfo.x, wl, aInfo.x < 0.0 ? 1.0 - exp(-dt * 1.8) : rs);
   cloud = mix(cloud, uOrbit.z, clamp(onRing * 1.6, 0.0, 1.0));
   float shapeB = has ? T.a * (1.0 + 1.3 * glow) : 0.0;
   // Particles a pointer is parting dim and keep more of their tint (as the
   // first hero's did): the ones it crowds into a ring around a resting
   // pointer would otherwise add up to a hard, bright band.
   shapeB *= 1.0 - 0.5 * calm;
-  float bri = mix(aInfo.y, mix(cloud, shapeB, clamp(w * 1.6, 0.0, 1.0)), rs);
+  float bri = mix(aInfo.y, mix(cloud, shapeB, clamp(wl * 1.6, 0.0, 1.0)), rs);
+  // A refill (a page's snow taking over from shapes, which held all of it):
+  // a particle a shape lets go of turns up at once somewhere across the
+  // screen, unseen, already falling, and fades in there (rev counts that up
+  // from below 0, each at its own pace), so the snow lies evenly at once
+  // instead of the shape lingering, or falling as a curtain, where it was.
+  // (Snow a gathering lets go of meanwhile fades out with it first, DRAW_VS.
+  // When the theme turns to snow, or the page is arrived at, the particles
+  // that were loose already start again the same way, unseen.)
+  if (w < 0.03 && orbit < 0.05 && (uRefill.z > 0.5 || (uRefill.x > 0.5 && aInfo.x >= 0.05 && (rev < 0.05 || uGather.w < 0.5)))) {
+    p = fract(vec2(aSeed.z * 91.7 + aSeed.x * 37.3, aSeed.y * 53.1 + aSeed.w * 29.9) + uTime * vec2(0.618034, 0.414214)) * uView;
+    v = uDrift * pow(depth, uFallPow) / 2.1;
+    visVel = v;
+    rev = -1.0 - 0.8 * fract(aSeed.x * 17.9 + aSeed.w * 3.3);
+  }
+
   vPosVel = vec4(p, v);
   vInfo = vec4(rev, bri, visVel);
 }
@@ -399,7 +450,9 @@ uniform float uTime;
 uniform float uSparkle;  // 0 plain particles .. 1 twinkling glints and soft light orbs
 uniform float uFreePop;  // share of the loose particles that is drawn
 uniform float uFreeSize; // size of loose particles relative to shape particles
+uniform vec4 uSnow;      // a page's own snowfall: depth (0..1, size and brightness follow it), sway (px), share of warm glints, brightness of the nearest flakes
 uniform vec4 uClicks[4]; // x, y, age (s), strength: a passing wave sets glints alight
+uniform float uRefillOn; // a page's snow is taking over from shapes (SIM_VS uRefill.x)
 
 out vec2 vLocal;
 out float vHalfLen;
@@ -436,6 +489,24 @@ void main() {
   vec2 dir = sp > 0.5 ? vel / sp : vec2(1.0, 0.0);
   float rad = uSize * (0.55 + aSeed.y * 0.9) * mix(0.75 + 0.5 * depth, 1.15, rev) * (1.0 + 0.45 * warm);
   rad *= mix(uFreeSize, 1.0, rev);
+  // A page's own snowfall: a loose flake's size follows its depth (far ones
+  // small, near ones large, the nearest few out of focus and larger still;
+  // they also fall faster), it flutters as it falls, and a few of the shape
+  // particles glint warm.
+  float dz = (depth - 0.35) / 0.65;
+  float nearDz = smoothstep(0.86, 1.0, dz);
+  float sk = uSnow.x * (1.0 - rev);
+  float glintW = 0.0;
+  if (uSnow.x > 0.0 || uSnow.z > 0.0) {
+    rad *= mix(1.0, (0.45 + 1.25 * dz * dz) * (1.0 + 0.7 * nearDz) * (0.85 + 0.3 * fract(aSeed.y * 7.3)) / (0.55 + aSeed.y * 0.9), sk);
+    pos.x += uSnow.y * (0.35 + 0.65 * dz) * (1.0 - rev) * sin(uTime * (1.1 + 1.4 * fract(aSeed.z * 13.1)) + aSeed.x * 6.2831853);
+    if (fract(aSeed.z * 41.3 + aSeed.x * 7.1) < uSnow.z) {
+      float s1 = max(sin(uTime * (0.7 + 1.3 * fract(aSeed.y * 9.7)) + aSeed.w * 6.2831853), 0.0);
+      s1 *= s1;
+      glintW = rev * (0.3 + 0.7 * s1 * s1);
+      rad *= 1.0 + 0.35 * glintW;
+    }
+  }
   // loose particles riding an orbit ring (brightness above the cloud range)
   // are drawn a little larger and brighter, so the rings read as clean lines.
   // Only fully loose ones: a glowing shape that is partly revealed (a city
@@ -493,19 +564,26 @@ void main() {
   vRad = rad;
 
   float m = fract(aSeed.z + uHue);
-  vec3 base = mix(uPal[0], uPal[1], smoothstep(0.25, 0.75, m));
-  base = mix(base, uPal[2], smoothstep(0.9, 1.0, m) * 0.75);
+  vec3 cold = mix(uPal[0], uPal[1], smoothstep(0.25, 0.75, m));
+  vec3 base = mix(cold, uPal[2], smoothstep(0.9, 1.0, m) * 0.75);
 
   float sq = (pos.x - uScan.x) / uScan.y;
   float scan = uScan.z > 0.0 ? exp(-sq * sq) * uScan.z * rev : 0.0;
   float cloud = clamp(bri, 0.0, 1.0);
   vec3 lit = mix(base, vec3(1.0), clamp(0.3 + 0.4 * bri, 0.0, 0.92));
-  vec3 col = mix(base * (0.5 + 0.5 * depth) * (0.8 + 0.45 * cloud), lit, rev);
+  vec3 looseCol = base * (0.5 + 0.5 * depth) * (0.8 + 0.45 * cloud);
+  // (a page's own snowfall: white flakes, the far ones a little colder)
+  looseCol = mix(looseCol, mix(cold, vec3(1.0), 0.4 + 0.5 * dz), uSnow.x);
+  vec3 col = mix(looseCol, lit, rev);
   col = mix(col, vec3(1.0), clamp(scan * 0.6, 0.0, 0.7));
   // orbs of light keep their own tint, lifted towards white (shaded by depth
   // and density like ordinary motes, butter and coral turned a dusty brown)
   if (uSparkle > 0.0) col = mix(col, mix(base, vec3(1.0), 0.2), (1.0 - star) * (1.0 - rev) * uSparkle);
-  float a = mix(uFreeAlpha * (0.3 + 0.7 * depth) * (0.18 + 1.05 * cloud), uShapeAlpha * (0.45 + 0.55 * min(bri, 1.6)), rev);
+  // (a page's own snowfall: the nearest flakes as bright as it says, the
+  // far ones a seventh of that, the few out of focus a little fainter)
+  float looseA = uFreeAlpha * (0.3 + 0.7 * depth) * (0.18 + 1.05 * cloud);
+  looseA = mix(looseA, uSnow.w * (0.14 + 0.86 * dz * sqrt(dz)) * (1.0 - 0.35 * nearDz), uSnow.x);
+  float a = mix(looseA, uShapeAlpha * (0.45 + 0.55 * min(bri, 1.6)), rev);
   a *= (1.0 + scan) * (1.0 + 0.6 * ringK);
   a *= clamp((rad * 2.0) / (rad * 2.0 + len * 0.55), 0.22, 1.0);
 
@@ -527,6 +605,11 @@ void main() {
     col = mix(col, uWarmCol, clamp(warm * 0.75, 0.0, 0.75));
     a *= 1.0 + 1.6 * warm;
   }
+  // the warm glints among the gathered snow (they keep to the shapes)
+  if (glintW > 0.0) {
+    col = mix(col, uPal[2] * 1.2, 0.75 * glintW);
+    a *= 1.0 + 1.2 * glintW;
+  }
   if (uSparkle > 0.0) {
     // glints run white-hot at the core on dark sections; orbs are fewer and
     // soft (on a light page an orb of light can only tint it: fainter still)
@@ -537,12 +620,18 @@ void main() {
   }
   // A sparser field of loose particles (snow) keeps the shapes whole: a
   // particle fades in as it joins a shape.
-  if (uFreePop < 1.0) {
-    float keep = step(fract(aSeed.w * 7.31 + aSeed.y * 3.17), uFreePop);
-    a *= mix(keep, 1.0, smoothstep(0.05, 0.6, rev));
-  }
+  // (While a page's snow takes over from shapes, snow a gathering lets go
+  // of fades out with it, and the snow fades in where it turns up: SIM_VS.)
+  float keep = (1.0 - uRefillOn * smoothstep(0.0, 0.05, rev)) * clamp(1.0 + aInfo.x, 0.0, 1.0);
+  if (uFreePop < 1.0) keep *= step(fract(aSeed.w * 7.31 + aSeed.y * 3.17), uFreePop);
+  a *= mix(keep, 1.0, smoothstep(0.05, 0.6, rev));
   vColor = col;
   vA = clamp(a, 0.0, 1.0) * uAlpha;
+  // Every fragment of a particle this faint would be discarded (DRAW_FS
+  // drops alpha below 0.002, and its alpha never exceeds vA): leave it
+  // outside the clip volume instead, so it costs no fragments (most of the
+  // loose particles in the snow are not drawn).
+  if (vA < 0.002) gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
   vStar = star;
   float ang = (fract(aSeed.x * 11.3 + aSeed.w * 2.9) - 0.5) * 0.9 + uTime * 0.08 * (fract(aSeed.z * 5.7) - 0.5);
   vRot = vec2(cos(ang), sin(ang));

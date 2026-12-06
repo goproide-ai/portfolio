@@ -2,8 +2,9 @@
  * Readability: a low-resolution map of where the page's visible text sits in
  * the viewport. The draw shader dims particles over it, so shapes read as
  * flowing behind the copy instead of across it. Text that is itself drawn
- * by particles (transparent fill, e.g. the home name and index words) and
- * aria-hidden decorations are left out.
+ * by particles (transparent fill, e.g. the home name and index words),
+ * copy the page has veiled (--pveil: 1) and aria-hidden decorations are
+ * left out.
  */
 
 const SCALE = 1 / 8;
@@ -103,7 +104,11 @@ export class TextOcclusion {
         const inked =
           clip.includes("text") ||
           (alphaOf(cs.color) > 0.05 && alphaOf(cs.getPropertyValue("-webkit-text-fill-color") || cs.color) > 0.05);
-        v = cs.visibility !== "hidden" && inked && !el.closest('[aria-hidden="true"]');
+        // Copy a page has veiled for now (the inherited custom property
+        // --pveil: 1, as on the Christmas Home until the snow forms the name)
+        // is not seen: the particles behind it are not dimmed either.
+        const veiled = cs.getPropertyValue("--pveil").trim() === "1";
+        v = cs.visibility !== "hidden" && inked && !veiled && !el.closest('[aria-hidden="true"]');
         ok.set(el, v);
       }
       return v;

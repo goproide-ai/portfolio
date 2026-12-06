@@ -6,27 +6,23 @@
  * breeze, swirl away from the cursor and lag a little behind the page when
  * it scrolls, as if they hung in the air between the reader and the page.
  *
- * Snow settles in two places: a drift along the bottom of the window, and
- * small caps on the top edges of headings, images and buttons, which ride
- * along with their elements as the page scrolls. People can sweep a groove
- * through the drift, hold the button to gather a snowball and flick it, and
- * three balls dropped on one spot make a snowman. On touch screens a tap
- * makes a flurry instead: finger drags are page scrolls there.
+ * Snow settles in a drift along the bottom of the window (only there: the
+ * page itself stays clear). People can sweep a groove through the drift,
+ * hold the button to gather a snowball and flick it, and three balls dropped
+ * on one spot make a snowman. On touch screens a tap makes a flurry instead:
+ * finger drags are page scrolls there. Where the page has a use of its own
+ * for a press (marked data-nosnow, such as the Home hero, where a click
+ * gathers the snow into the name), neither happens.
  *
- * Coordinates are CSS pixels of the viewport. Cap positions are cached
- * relative to the document whenever the page is measured (about once a
- * second) and placed with the current scroll offset every frame, so they
- * follow their elements without reading layout in the frame loop.
+ * Coordinates are CSS pixels of the viewport.
  */
 
 const TAU = Math.PI * 2;
 
-/** drift and cap columns, CSS px apart */
+/** drift columns, CSS px apart */
 const DRIFT_COL = 4;
-const CAP_COL = 3;
 
 const MAX_PARTICLES = 600;
-const MAX_SURFACES = 40;
 const MAX_BALLS = 8;
 const MAX_SNOWMEN = 3;
 const MAX_SPLATS = 8;
@@ -36,9 +32,6 @@ const GATHER_RADIUS = 140;
 const BALL_GRAVITY = 1600;
 const MAX_THROW = 2200;
 
-const SURFACE_SELECTOR = "[data-snow], h1, h2, h3, img, video, button, [data-pword]";
-const TEXT_SELECTOR = "h1, h2, h3, [data-pword]";
-const SKIP_SURFACE = "nav, [data-nosnow]";
 /**
  * Pressing on any of these is ordinary use of the page, never a snowball;
  * nor is a press on the navigation or a dialog, which sit above the snow.
@@ -47,12 +40,6 @@ const NO_SNOWBALL =
   "a,button,input,textarea,select,label,summary,[role=button],[contenteditable],p,li,h1,h2,h3,h4,h5,h6,[data-nosnow],nav,dialog,[role=dialog],[aria-modal=true]";
 /** The canvas's z-index: positioned things stacked higher cover the snow. */
 const SNOW_Z = 15;
-/**
- * Milliseconds per query for measuring new headings. A glyph seen for the
- * first time is the slow part (one that needs a fallback font can take a
- * millisecond), so the deadline is checked glyph by glyph.
- */
-const MEASURE_MS = 1;
 
 /* transient particle kinds */
 /** a loose flake: drifts down and sways (flurries, flakes a snowball let go) */
@@ -70,7 +57,6 @@ const P_VORTEX = 5;
 const SNOW_TOP = "#ffffff";
 const SNOW_MID = "#e6eef8";
 const SNOW_LOW = "#c9d6e8";
-const CAP_EDGE = "rgba(120,140,170,0.25)";
 const BALL_EDGE = "rgba(150,170,200,0.4)";
 const SPLAT_FILL = "#f6f9fe";
 const SPLAT_EDGE = "rgba(150,170,200,0.45)";
@@ -84,30 +70,6 @@ const SCARF_SHADE = "#a82c2c";
 
 /** how a plough ridge spreads over the columns ahead of a sweep */
 const RIDGE = [0.34, 0.3, 0.22, 0.14];
-
-/** Text in the case the page shows it in (text-transform), for measuring. */
-function cased(text: string, tt: string) {
-  return tt === "uppercase" ? text.toUpperCase() : tt === "lowercase" ? text.toLowerCase() : text;
-}
-
-const CJK = /[㐀-䶿一-鿿가-힣豈-﫿]/g;
-
-/**
- * Text for measuring. CJK ideographs fill one design box and top out
- * within a pixel or two, so each is read as 国. Hangul syllables do not
- * (고 tops out about 0.08 em under 가): the initial, the vowel and whether
- * there is a final move the top, while which final it is hardly matters
- * (within the 0.035 em measureLines allows). So each is read as the
- * syllable with its initial and vowel and ㄱ for any final: at most 798
- * for a font to measure, not 11,172, each new one a font fallback lookup.
- */
-function sampled(text: string) {
-  return text.replace(CJK, (c) => {
-    const i = c.charCodeAt(0) - 0xac00;
-    if (i < 0 || i > 11171) return "国";
-    return String.fromCharCode(0xac00 + i - (i % 28) + (i % 28 ? 1 : 0));
-  });
-}
 
 function clamp(v: number, a: number, b: number) {
   return v < a ? a : v > b ? b : v;
@@ -188,12 +150,6 @@ function segDist(px: number, py: number, ax: number, ay: number, bx: number, by:
   const l2 = dx * dx + dy * dy;
   const t = l2 > 0 ? clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0, 1) : 0;
   return Math.hypot(px - ax - dx * t, py - ay - dy * t);
-}
-
-function isVisible(el: Element) {
-  if (typeof el.checkVisibility === "function") return el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-  const cs = getComputedStyle(el);
-  return cs.visibility !== "hidden" && cs.opacity !== "0" && cs.display !== "none";
 }
 
 /* ------------------------------------------------------------------ sprites */
@@ -437,39 +393,8 @@ interface Flake {
   /** 0 round, 1..4 crystal variant */
   kind: number;
   alpha: number;
-  /** below 0.5 the flake settles on caps it crosses; otherwise it passes in front */
-  stick: number;
   /** where it is drawn this frame (sway applied) */
   sx: number;
-}
-
-interface Cap {
-  /** snow height per column */
-  h: Float32Array;
-  /** fill target per column: pillowed stretches, soft lumps, nothing between them */
-  lim: Float32Array;
-  n: number;
-  w: number;
-  maxH: number;
-  peak: number;
-  /** identifies the word gaps the profile was built for */
-  key: number;
-  /** first and last column of each stretch that holds snow */
-  runs: Int32Array;
-  /** how far below the surface line each column's stretch sits */
-  base: Float32Array;
-}
-
-interface Surface {
-  el: Element;
-  cap: Cap;
-  /** document-relative left edge and the line the snow sits on */
-  x: number;
-  y: number;
-  w: number;
-  /** viewport position this frame */
-  sx: number;
-  sy: number;
 }
 
 interface Ball {
@@ -506,44 +431,6 @@ interface Splat {
   drops: Float32Array;
 }
 
-interface Candidate {
-  el: Element;
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-  d: number;
-}
-
-/** A viewport rectangle that clipping ancestors leave visible. */
-interface Clip {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
-interface LineBox {
-  top: number;
-  bottom: number;
-  /** largest font size on the line */
-  fs: number;
-  /** the ink of each glyph on the line: left, right, top (viewport) */
-  ink: number[];
-}
-
-/** Where snow can sit on one line of a heading, relative to its element. */
-interface TextLine {
-  fs: number;
-  /** stretches of glyphs that top out together: left, right, top */
-  segs: number[];
-}
-
-interface TextMemo {
-  sig: string;
-  lines: TextLine[];
-}
-
 export interface SnowStats {
   active: boolean;
   running: boolean;
@@ -553,8 +440,6 @@ export interface SnowStats {
   balls: number;
   snowmen: number[];
   splats: number;
-  surfaces: number;
-  capsOnScreen: number;
   driftMean: number;
   driftPeak: number;
   driftMax: number;
@@ -579,8 +464,6 @@ export class SnowScene {
   private keep = false;
   private disposed = false;
   private raf = 0;
-  private staticRaf = 0;
-  private staticTimer = 0;
   private offTimer = 0;
   private last = 0;
   private t = 0;
@@ -618,38 +501,8 @@ export class SnowScene {
   private sparkRate = new Float32Array(0);
   private sparkSize = new Float32Array(0);
 
-  /* caps */
-  private surfaces: Surface[] = [];
-  private caps = new WeakMap<Element, Cap[]>();
-  private floatMemo = new WeakMap<Element, boolean>();
-  private clipMemo = new WeakMap<Element, Element | null>();
-  private measurer: CanvasRenderingContext2D | null = null;
-  private textMemo = new WeakMap<Element, TextMemo>();
-  private readonly glyphMemo = new Map<string, number[]>();
-  private readonly segBuf: number[] = [];
-  private readonly boxSeg = [0, 0, 0];
-  private selLocked = false;
-  /** measuring new headings stops for this query past this time (0: not started) */
-  private measureBy = 0;
-  /** glyphs measured for the first time in this query */
-  private fresh = 0;
-  private measureLeft = false;
-  private selPrev = "";
-  private selPrevWebkit = "";
-  private readonly onScreen: Surface[] = [];
-  private onCount = 0;
-  private readonly capGrads = new Map<number, CanvasGradient>();
-  private splatGrad: CanvasGradient | null = null;
-  private readonly range: Range;
-  private readonly lineBuf: LineBox[] = [];
-  private nextQuery = 0;
-  private lastQuery = -1e9;
-  private queryScroll = 0;
-  private lastShake = -9;
-
   /* scroll */
   private scrollY = 0;
-  private scrollSpeed = 0;
   private scrollJump = true;
 
   /* pointer (mouse and pen; touch only taps) */
@@ -665,11 +518,17 @@ export class SnowScene {
   private readonly tap = { id: -1, x: 0, y: 0, t: 0 };
   private readonly vel = new Float32Array(2);
   private sprayAcc = 0;
+  /** text selection is locked while a snowball is in hand (the previous values) */
+  private selLocked = false;
+  private selPrev = "";
+  private selPrevWebkit = "";
+  private readonly range: Range;
 
   /* snowballs, snowmen, splats */
   private balls: Ball[] = [];
   private snowmen: Snowman[] = [];
   private readonly splats: Splat[] = [];
+  private splatGrad: CanvasGradient | null = null;
   private readonly pts = new Float32Array(32);
 
   /* transient particles, pooled */
@@ -703,8 +562,8 @@ export class SnowScene {
 
   /**
    * Fade in and run, or fade out. Once the fade-out completes the loop stops
-   * and, unless `keepState`, the drift, caps and snowballs start over next
-   * time (a detour to a page without snow keeps them).
+   * and, unless `keepState`, the drift and snowballs start over next time
+   * (a detour to a page without snow keeps them).
    */
   setActive(on: boolean, keepState = false) {
     if (this.disposed) return;
@@ -744,7 +603,6 @@ export class SnowScene {
       this.stop();
       this.endPress(false);
       this.clearMotion();
-      this.query();
       this.buildStatic();
       this.drawStatic();
     } else {
@@ -753,21 +611,9 @@ export class SnowScene {
     }
   }
 
-  /** The page under the snow changed: measure the new one (the drift stays). */
+  /** The page under the snow changed (the drift stays): its scroll is a jump, not a scroll. */
   routeChanged() {
-    this.floatMemo = new WeakMap();
-    this.clipMemo = new WeakMap();
-    this.textMemo = new WeakMap();
     this.scrollJump = true;
-    if (!this.live) return;
-    const now = performance.now();
-    // The new page is in the DOM already; images settle a moment later and
-    // the regular re-measure picks those up.
-    this.nextQuery = now + 60;
-    if (this.reduced) {
-      this.scheduleStatic(80);
-      window.setTimeout(() => this.scheduleStatic(0), 700);
-    }
   }
 
   dispose() {
@@ -776,8 +622,6 @@ export class SnowScene {
     this.stop();
     this.unbind();
     window.clearTimeout(this.offTimer);
-    window.clearTimeout(this.staticTimer);
-    if (this.staticRaf) cancelAnimationFrame(this.staticRaf);
     this.live = false;
     this.on = false;
     const st = this.canvas.style;
@@ -795,11 +639,9 @@ export class SnowScene {
     this.scrollY = window.scrollY;
     this.scrollJump = true;
     if (this.reduced) {
-      this.query();
       this.buildStatic();
       this.drawStatic();
     } else {
-      this.nextQuery = 0;
       this.start();
     }
   }
@@ -813,19 +655,14 @@ export class SnowScene {
     if (!this.keep) this.resetState();
   }
 
-  /** Everything back to a fresh start: empty drift, no caps, no snowballs. */
+  /** Everything back to a fresh start: empty drift, no snowballs. */
   private resetState() {
     this.clearMotion();
     this.dh.fill(0);
     this.driftPeak = 0;
     this.driftMean = 0;
-    this.caps = new WeakMap();
-    this.surfaces = [];
-    this.onCount = 0;
-    // the clock starts over, and so does everything timed by it
+    // the clock starts over
     this.t = 0;
-    this.lastShake = -9;
-    this.scrollSpeed = 0;
     for (let i = 0; i < this.flakes.length; i++) this.respawn(this.flakes[i], true);
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
@@ -878,19 +715,15 @@ export class SnowScene {
     window.addEventListener("pointerdown", this.onDown, o);
     window.addEventListener("pointerup", this.onUp, o);
     window.addEventListener("pointercancel", this.onCancel, o);
-    window.addEventListener("scroll", this.onScroll, o);
-    document.addEventListener("scroll", this.onInnerScroll, { passive: true, capture: true });
     window.addEventListener("resize", this.onResize, o);
     window.addEventListener("blur", this.onBlur, o);
     document.addEventListener("visibilitychange", this.onVisibility, o);
     document.addEventListener("selectionchange", this.onSelection, o);
     document.documentElement.addEventListener("pointerleave", this.onLeave, o);
-    document.fonts?.addEventListener("loadingdone", this.onFonts);
     if (typeof ResizeObserver !== "undefined") {
-      this.ro = new ResizeObserver(this.onObserve);
-      this.ro.observe(document.body);
-      // the canvas itself: a page scrollbar that comes or goes changes its
-      // width without a resize event
+      // a page scrollbar that comes or goes changes the canvas's width
+      // without a resize event
+      this.ro = new ResizeObserver(this.onResize);
       this.ro.observe(this.canvas);
     }
     this.watchDpr();
@@ -901,14 +734,11 @@ export class SnowScene {
     window.removeEventListener("pointerdown", this.onDown);
     window.removeEventListener("pointerup", this.onUp);
     window.removeEventListener("pointercancel", this.onCancel);
-    window.removeEventListener("scroll", this.onScroll);
-    document.removeEventListener("scroll", this.onInnerScroll, { capture: true });
     window.removeEventListener("resize", this.onResize);
     window.removeEventListener("blur", this.onBlur);
     document.removeEventListener("visibilitychange", this.onVisibility);
     document.removeEventListener("selectionchange", this.onSelection);
     document.documentElement.removeEventListener("pointerleave", this.onLeave);
-    document.fonts?.removeEventListener("loadingdone", this.onFonts);
     this.ro?.disconnect();
     this.ro = null;
     this.dprQuery?.removeEventListener("change", this.onDpr);
@@ -939,6 +769,8 @@ export class SnowScene {
   private onDown = (e: PointerEvent) => {
     if (!this.interactive() || !e.isPrimary) return;
     if (e.pointerType === "touch") {
+      // (where the page has a use of its own for a tap, there is no flurry)
+      if (e.target instanceof Element && e.target.closest("[data-nosnow]")) return;
       this.tap.id = e.pointerId;
       this.tap.x = e.clientX;
       this.tap.y = e.clientY;
@@ -1091,23 +923,6 @@ export class SnowScene {
     }
   }
 
-  private onScroll = () => {
-    if (this.reduced && this.live) this.scheduleStatic(-1);
-  };
-
-  /**
-   * A scroller inside the page (a carousel) moved its caps with it; scroll
-   * events from it do not bubble, so they are caught on the way down.
-   */
-  private onInnerScroll = (e: Event) => {
-    const t = e.target;
-    // the page's own scroll comes from the document: onScroll's
-    if (!this.live || !(t instanceof Element)) return;
-    if (!this.surfaces.some((s) => t.contains(s.el))) return;
-    if (this.reduced) this.scheduleStatic(60);
-    else this.nextQuery = Math.min(this.nextQuery, performance.now() + 60);
-  };
-
   private onResize = () => {
     if (!this.live || !this.resize(false)) return;
     if (!this.reduced) {
@@ -1115,7 +930,6 @@ export class SnowScene {
       this.draw();
       return;
     }
-    this.query();
     this.buildStatic();
     this.drawStatic();
   };
@@ -1133,27 +947,6 @@ export class SnowScene {
   private onDpr = () => {
     this.watchDpr();
     this.onResize();
-  };
-
-  /** A web font arrived: glyphs measured with its fallback are off. */
-  private onFonts = () => {
-    this.glyphMemo.clear();
-    this.textMemo = new WeakMap();
-    this.onBodyResize();
-  };
-
-  private onObserve = (entries: ResizeObserverEntry[]) => {
-    for (let i = 0; i < entries.length; i++) {
-      if (entries[i].target === this.canvas) this.onResize();
-      else this.onBodyResize();
-    }
-  };
-
-  private onBodyResize = () => {
-    if (!this.live) return;
-    // the page grew or shrank: measure again soon
-    if (this.reduced) this.scheduleStatic(150);
-    else this.nextQuery = Math.min(this.nextQuery, performance.now() + 150);
   };
 
   private onVisibility = () => {
@@ -1212,7 +1005,6 @@ export class SnowScene {
     const k = W / oldW;
     for (let i = 0; i < this.snowmen.length; i++) this.snowmen[i].x *= k;
     this.gradTop = -1;
-    this.nextQuery = Math.min(this.nextQuery, performance.now() + 120);
     return true;
   }
 
@@ -1299,7 +1091,6 @@ export class SnowScene {
       spin: rand(-1.2, 1.2),
       kind: crystal ? 1 + Math.floor(Math.random() * 4) : 0,
       alpha: 0.55 + 0.4 * zn,
-      stick: 0,
       sx: 0,
     };
     this.respawn(f, true);
@@ -1316,435 +1107,7 @@ export class SnowScene {
     f.freq = TAU * rand(0.1, 0.3);
     f.ph = Math.random() * TAU;
     f.sway = 1;
-    f.stick = Math.random();
     f.sx = f.x;
-  }
-
-  /**
-   * Find the edges snow can settle on: headings line by line, images, video,
-   * buttons and anything marked data-snow, nearest the viewport first.
-   * Positions are kept relative to the document.
-   */
-  private query(now = performance.now()) {
-    this.nextQuery = now + 1000;
-    this.lastQuery = now;
-    const sx = window.scrollX;
-    const sy = window.scrollY;
-    this.queryScroll = sy;
-    const W = this.w;
-    const H = this.h;
-    const list = document.querySelectorAll(SURFACE_SELECTOR);
-    const cands: Candidate[] = [];
-    const byEl = new Map<Element, Candidate>();
-    for (let i = 0; i < list.length; i++) {
-      const el = list[i];
-      if (el === this.canvas || el.closest(SKIP_SURFACE)) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width < 48 || r.height < 4 || r.right < 0 || r.left > W) continue;
-      const d = r.bottom < 0 ? -r.bottom : r.top > H ? r.top - H : 0;
-      if (d > H) continue;
-      const c = { el, left: r.left, top: r.top, right: r.right, bottom: r.bottom, d };
-      cands.push(c);
-      byEl.set(el, c);
-    }
-    cands.sort((a, b) => a.d - b.d);
-    // New headings are measured glyph by glyph; a page full of them is
-    // spread over a few queries, nearest first (the clock starts with the
-    // first one measured).
-    this.measureBy = 0;
-    this.fresh = 0;
-    this.measureLeft = false;
-    const out: Surface[] = [];
-    const boxH = this.mobile ? 9 : 12;
-    const clips = new Map<Element, Clip>();
-    for (let i = 0; i < cands.length && out.length < MAX_SURFACES; i++) {
-      const c = cands[i];
-      if (!isVisible(c.el) || this.floating(c.el)) continue;
-      // inside something that clips (a card, a carousel) only the part
-      // that shows counts; an edge cut off above sits on the clip's edge
-      const clip = this.clipBox(c.el, clips) ?? undefined;
-      if (clip && (clip.right - clip.left < 1 || clip.bottom - clip.top < 1)) continue;
-      if (c.el.matches(TEXT_SELECTOR)) {
-        this.textSurfaces(c, out, sx, sy, clip);
-        continue;
-      }
-      // an image filling its button (any box flush with the top of a box
-      // around it) shares that edge: one cap, on the outer box
-      const outer = c.el.parentElement?.closest(SURFACE_SELECTOR);
-      if (outer && !outer.matches(TEXT_SELECTOR)) {
-        const oc = byEl.get(outer);
-        if (oc && Math.abs(oc.top - c.top) <= 2) continue;
-      }
-      let top = c.top;
-      let left = c.left;
-      let right = c.right;
-      if (clip) {
-        if (c.bottom <= clip.top || top >= clip.bottom) continue;
-        top = Math.max(top, clip.top);
-        left = Math.max(left, clip.left);
-        right = Math.min(right, clip.right);
-      }
-      if (right - left < 48) continue;
-      const seg = this.boxSeg;
-      seg[1] = right - left;
-      this.addSurface(c.el, 0, left + sx, top + sy, right - left, boxH, seg, 0, out);
-    }
-    this.surfaces = out;
-    if (this.measureLeft) {
-      this.nextQuery = now + 40;
-      if (this.reduced) this.scheduleStatic(40);
-    }
-  }
-
-  /** Fixed and sticky things do not scroll with the page: no snow there. */
-  private floating(el: Element): boolean {
-    const known = this.floatMemo.get(el);
-    if (known !== undefined) return known;
-    const pos = getComputedStyle(el).position;
-    const parent = el.parentElement;
-    const v = pos === "fixed" || pos === "sticky" ? true : parent && parent !== document.body ? this.floating(parent) : false;
-    this.floatMemo.set(el, v);
-    return v;
-  }
-
-  /** The nearest ancestor that clips what overflows it, if any. */
-  private clipper(el: Element): Element | null {
-    const known = this.clipMemo.get(el);
-    if (known !== undefined) return known;
-    const parent = el.parentElement;
-    let v: Element | null = null;
-    if (parent && parent !== document.body && parent !== document.documentElement) {
-      const cs = getComputedStyle(parent);
-      v = cs.overflowX !== "visible" || cs.overflowY !== "visible" ? parent : this.clipper(parent);
-    }
-    this.clipMemo.set(el, v);
-    return v;
-  }
-
-  /**
-   * What all the clipping ancestors of el leave visible (an image in a card
-   * in a carousel is cut by the card and by the carousel), or null when
-   * nothing clips it. Kept per clipping element for one query.
-   */
-  private clipBox(el: Element, cache: Map<Element, Clip>): Clip | null {
-    const cl = this.clipper(el);
-    if (!cl) return null;
-    let box = cache.get(cl);
-    if (!box) {
-      const r = cl.getBoundingClientRect();
-      box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-      const outer = this.clipBox(cl, cache);
-      if (outer) {
-        box.left = Math.max(box.left, outer.left);
-        box.top = Math.max(box.top, outer.top);
-        box.right = Math.min(box.right, outer.right);
-        box.bottom = Math.min(box.bottom, outer.bottom);
-      }
-      cache.set(cl, box);
-    }
-    return box;
-  }
-
-  /**
-   * One cap per line of text, sitting on the tops of its glyphs. Measuring
-   * glyph by glyph is not cheap, so the result is kept per element,
-   * relative to its box, until the box or the text changes.
-   */
-  private textSurfaces(c: Candidate, out: Surface[], sx: number, sy: number, clip?: Clip) {
-    const el = c.el;
-    const sig = `${Math.round(c.right - c.left)}|${Math.round(c.bottom - c.top)}|${el.textContent}`;
-    let memo = this.textMemo.get(el);
-    if (!memo || memo.sig !== sig) {
-      const now = performance.now();
-      if (!this.measureBy) this.measureBy = now + MEASURE_MS;
-      // out of time, now or halfway through: a later query goes on with it
-      const lines = now > this.measureBy ? null : this.measureLines(el, c.left, c.top);
-      if (!lines) {
-        this.measureLeft = true;
-        return;
-      }
-      memo = { sig, lines };
-      this.textMemo.set(el, memo);
-    }
-    const segs = this.segBuf;
-    for (let i = 0; i < memo.lines.length && out.length < MAX_SURFACES; i++) {
-      const line = memo.lines[i];
-      const src = line.segs;
-      // back into the viewport, trimmed to whatever clips the heading
-      segs.length = 0;
-      let top = Infinity;
-      for (let g = 0; g < src.length; g += 3) {
-        let x0 = src[g] + c.left;
-        let x1 = src[g + 1] + c.left;
-        const y = src[g + 2] + c.top;
-        if (clip) {
-          if (y < clip.top || y > clip.bottom) continue;
-          x0 = Math.max(x0, clip.left);
-          x1 = Math.min(x1, clip.right);
-        }
-        if (x1 - x0 < 6) continue;
-        segs.push(x0, x1, y);
-        if (y < top) top = y;
-      }
-      if (!segs.length || top < -this.h || top > this.h * 2) continue;
-      const left = segs[0];
-      const w = segs[segs.length - 2] - left;
-      if (w < 12) continue;
-      let key = 0;
-      for (let g = 0; g < segs.length; g += 3) {
-        segs[g] -= left;
-        segs[g + 1] -= left;
-        segs[g + 2] -= top;
-        key = (key * 31 + Math.round(segs[g]) * 7 + Math.round(segs[g + 1]) * 13 + Math.round(segs[g + 2] * 4)) | 0;
-      }
-      this.addSurface(el, i, left + sx, top + sy, w, clamp(0.28 * line.fs, 3.5, 14), segs, key, out);
-    }
-  }
-
-  /**
-   * The lines of a heading as stretches of glyphs that top out together
-   * (capitals, ascenders, x-height letters and Hangul all top out at
-   * different heights) and are not broken by a space, relative to the
-   * element's box at x0, y0. Null if the query ran out of time first.
-   */
-  private measureLines(el: Element, x0: number, y0: number): TextLine[] | null {
-    const n = this.lineBoxes(el);
-    if (n < 0) return null;
-    const out: TextLine[] = [];
-    for (let i = 0; i < n; i++) {
-      const L = this.lineBuf[i];
-      const g = L.ink;
-      if (!g.length) continue;
-      const fs = L.fs;
-      const tol = Math.max(1, 0.035 * fs);
-      // wider than the space between two letters, narrower than a word space
-      const join = 0.24 * fs;
-      const segs: number[] = [];
-      let a = g[0];
-      let b = g[1];
-      let t = g[2];
-      for (let j = 3; j <= g.length; j += 3) {
-        if (j < g.length && g[j] > a && g[j] - b < join && Math.abs(g[j + 2] - t) <= tol) {
-          b = Math.max(b, g[j + 1]);
-          t = Math.min(t, g[j + 2]);
-          continue;
-        }
-        segs.push(a - x0, b - x0, t - y0);
-        if (j < g.length) {
-          a = g[j];
-          b = g[j + 1];
-          t = g[j + 2];
-        }
-      }
-      out.push({ fs, segs });
-    }
-    return out;
-  }
-
-  /**
-   * Every glyph of an element with its ink box, sorted into lines; the
-   * count of lines, or -1 if the query ran out of time. A long run of text
-   * (a headline) is taken a word at a time instead: cheaper, and at that
-   * length nobody looks at single letters.
-   */
-  private lineBoxes(el: Element) {
-    const range = this.range;
-    let n = 0;
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const text = node.nodeValue;
-      if (!text || !text.trim()) continue;
-      const cs = getComputedStyle(node.parentElement ?? el);
-      if (cs.visibility === "hidden") continue;
-      const fs = parseFloat(cs.fontSize) || 16;
-      const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-      const tt = cs.textTransform;
-      if (text.length > 36) {
-        const words = /\S+/g;
-        for (let m = words.exec(text); m; m = words.exec(text)) {
-          range.setStart(node, m.index);
-          range.setEnd(node, m.index + m[0].length);
-          const g = this.glyph(font, sampled(cased(m[0], tt)), fs);
-          if (!g) return -1;
-          const rects = range.getClientRects();
-          for (let j = 0; j < rects.length; j++) {
-            const r = rects[j];
-            if (r.width < 1 || r.height < 1) continue;
-            n = this.addInk(n, r, fs, r.left, r.right, r.top + g[3] - g[2]);
-          }
-        }
-        continue;
-      }
-      for (let i = 0; i < text.length; ) {
-        const cp = text.codePointAt(i) ?? 32;
-        const at = i;
-        i += cp > 0xffff ? 2 : 1;
-        if (cp <= 32 || cp === 0xa0 || cp === 0x3000 || (cp >= 0x2000 && cp <= 0x200f)) continue;
-        range.setStart(node, at);
-        range.setEnd(node, i);
-        const r = range.getBoundingClientRect();
-        if (r.width < 0.5 || r.height < 1) continue;
-        const g = this.glyph(font, sampled(cased(text.slice(at, i), tt)), fs);
-        if (!g) return -1;
-        // a mark with no ink to speak of holds no snow
-        if (g[0] + g[1] < 1 || g[2] <= 0) continue;
-        n = this.addInk(n, r, fs, r.left - g[0], r.left + g[1], r.top + g[3] - g[2]);
-      }
-    }
-    return n;
-  }
-
-  /** File one inked box under the line it sits on (of the first n); returns the new n. */
-  private addInk(n: number, r: DOMRect, fs: number, left: number, right: number, top: number) {
-    const lines = this.lineBuf;
-    let k = this.lineOf(r.top, r.bottom, n);
-    if (k < 0) {
-      if (!lines[n]) lines[n] = { top: 0, bottom: 0, fs: 0, ink: [] };
-      k = n++;
-      const L = lines[k];
-      L.top = r.top;
-      L.bottom = r.bottom;
-      L.fs = fs;
-      L.ink.length = 0;
-    } else {
-      const L = lines[k];
-      L.top = Math.min(L.top, r.top);
-      L.bottom = Math.max(L.bottom, r.bottom);
-      L.fs = Math.max(L.fs, fs);
-    }
-    lines[k].ink.push(left, right, top);
-    return n;
-  }
-
-  /**
-   * Ink extents of a glyph (or a word): left and right of its origin, its
-   * ascent and the font's ascent (the top of the text box). Without these
-   * metrics it is taken to fill its box and top out at 0.16 em.
-   *
-   * Null once the query is out of time: a heading is then finished by a
-   * later query, which finds the glyphs measured so far waiting here (each
-   * query measures at least one, so every try gets further).
-   */
-  private glyph(font: string, ch: string, fs: number): number[] | null {
-    const key = font + "\u0001" + ch;
-    let m = this.glyphMemo.get(key);
-    if (m) return m;
-    if (this.fresh > 0 && performance.now() > this.measureBy) return null;
-    this.fresh++;
-    const mc = this.measurer ?? (this.measurer = document.createElement("canvas").getContext("2d"));
-    if (mc) {
-      mc.font = font;
-      const t = mc.measureText(ch);
-      m =
-        t.fontBoundingBoxAscent > 0
-          ? [t.actualBoundingBoxLeft, t.actualBoundingBoxRight, t.actualBoundingBoxAscent, t.fontBoundingBoxAscent]
-          : [0, t.width, 0.72 * fs, 0.88 * fs];
-    } else {
-      m = [0, 0.6 * fs, 0.72 * fs, 0.88 * fs];
-    }
-    if (this.glyphMemo.size > 4000) this.glyphMemo.clear();
-    this.glyphMemo.set(key, m);
-    return m;
-  }
-
-  /** the line box (of the first n) that a box at top..bottom sits on, or -1 */
-  private lineOf(top: number, bottom: number, n: number) {
-    for (let k = 0; k < n; k++) {
-      const L = this.lineBuf[k];
-      const ov = Math.min(L.bottom, bottom) - Math.max(L.top, top);
-      if (ov > 0.5 * Math.min(L.bottom - L.top, bottom - top)) return k;
-    }
-    return -1;
-  }
-
-  private addSurface(
-    el: Element,
-    line: number,
-    x: number,
-    y: number,
-    w: number,
-    maxH: number,
-    segs: number[],
-    key: number,
-    out: Surface[]
-  ) {
-    let list = this.caps.get(el);
-    if (!list) {
-      list = [];
-      this.caps.set(el, list);
-    }
-    let cap = list[line];
-    if (!cap || Math.abs(cap.w - w) > 1.5 || Math.abs(cap.maxH - maxH) > 0.25 || cap.key !== key) {
-      cap = list[line] = this.makeCap(w, maxH, segs, key, cap);
-    }
-    out.push({ el, cap, x, y, w, sx: 0, sy: 0 });
-  }
-
-  /**
-   * A cap over stretches (left, right, depth below the surface line) of a
-   * surface w wide. Snow rounds off over the last bit of each stretch, like
-   * a pillow, instead of thinning to nothing, and a narrow stretch holds
-   * less of it; between stretches there is none.
-   */
-  private makeCap(w: number, maxH: number, segs: number[], key: number, old?: Cap): Cap {
-    const n = Math.max(3, Math.round(w / CAP_COL) + 1);
-    const h = new Float32Array(n);
-    const lim = new Float32Array(n);
-    const base = new Float32Array(n);
-    const sp = w / (n - 1);
-    const seed = Math.random() * 200;
-    const runs: number[] = [];
-    let last = -1;
-    for (let g = 0; g < segs.length; g += 3) {
-      const x0 = segs[g];
-      const x1 = segs[g + 1];
-      const a = Math.max(last + 1, Math.ceil(x0 / sp - 0.001));
-      const b = Math.min(n - 1, Math.floor(x1 / sp + 0.001));
-      // too narrow to hold a pillow (an i, a thin stroke)
-      if (b - a < 2) continue;
-      const sw = x1 - x0;
-      const top = Math.min(maxH, 0.4 * sw);
-      const end = Math.min(maxH * 1.1, sw * 0.3);
-      for (let i = a; i <= b; i++) {
-        const x = i * sp;
-        const d = Math.max(0, Math.min(x - x0, x1 - x));
-        const e = d >= end ? 1 : 0.35 + 0.65 * Math.sqrt(Math.max(0, 1 - (1 - d / end) ** 2));
-        // soft lumps and a slight crown rather than a level slab
-        const lump = 0.6 * this.noise(seed + x / 34) + 0.4 * this.noise(seed * 1.7 + x / 11);
-        const crown = 0.9 + 0.1 * Math.sin((Math.PI * (i - a)) / (b - a));
-        lim[i] = top * e * (0.74 + 0.26 * lump) * crown;
-        base[i] = segs[g + 2];
-      }
-      runs.push(a, b);
-      last = b;
-    }
-    if (old && old.n > 1) {
-      for (let i = 0; i < n; i++) {
-        const u = (i / (n - 1)) * (old.n - 1);
-        const j = Math.min(old.n - 2, Math.floor(u));
-        const v = old.h[j] + (old.h[j + 1] - old.h[j]) * (u - j);
-        h[i] = Math.min(v, SnowScene.capTop(lim[i]));
-      }
-    } else if (this.reduced) {
-      for (let i = 0; i < n; i++) h[i] = lim[i] * 0.6;
-    }
-    return { h, lim, n, w, maxH, peak: 0, key, runs: Int32Array.from(runs), base };
-  }
-
-  /** Viewport placement of every cap for this frame's scroll offset. */
-  private placeSurfaces(scrollY: number) {
-    const sx = window.scrollX;
-    const W = this.w;
-    const H = this.h;
-    this.onCount = 0;
-    const list = this.surfaces;
-    for (let i = 0; i < list.length; i++) {
-      const s = list[i];
-      s.sx = s.x - sx;
-      s.sy = s.y - scrollY;
-      if (s.sy < -20 || s.sy > H + 20 || s.sx > W || s.sx + s.w < 0 || !s.el.isConnected) continue;
-      this.onScreen[this.onCount++] = s;
-    }
   }
 
   /* ------------------------------------------------------------------ step */
@@ -1760,9 +1123,6 @@ export class SnowScene {
       sd = 0;
       this.scrollJump = false;
     }
-    this.scrollSpeed += ((dt > 0 ? Math.abs(sd) / dt : 0) - this.scrollSpeed) * Math.min(1, dt * 12);
-    if (now >= this.nextQuery || (Math.abs(sy - this.queryScroll) > this.h * 0.5 && now - this.lastQuery > 250)) this.query(now);
-    this.placeSurfaces(sy);
 
     const bp = this.breezePh;
     this.breeze = 15 * (0.55 * Math.sin(t * 0.071 + bp[0]) + 0.3 * Math.sin(t * 0.163 + bp[1]) + 0.15 * Math.sin(t * 0.41 + bp[2]));
@@ -1771,8 +1131,6 @@ export class SnowScene {
     this.stepFlakes(dt, sd);
     this.stepSweep(dt);
     this.stepDrift(dt);
-    this.stepCaps(dt);
-    if (this.scrollSpeed > 2600 && t - this.lastShake > 0.4) this.shakeCaps();
     this.stepGather(dt);
     this.stepBalls(dt, sd);
     this.stepSnowmen(dt);
@@ -1893,11 +1251,6 @@ export class SnowScene {
         if (f.y < -70) f.y += H + 70;
         continue;
       }
-      // settle on a cap it falls through (the nearer flakes pass in front)
-      if (f.stick < 0.5 && zn < 0.75 && this.landOnCap(sx, prevY, f.y, f.r)) {
-        this.respawn(f, false);
-        continue;
-      }
       const surf = H - this.driftAt(sx);
       if (f.y >= surf && prevY < surf + 2) {
         this.deposit(sx, 0.35 * f.r);
@@ -1906,22 +1259,6 @@ export class SnowScene {
       }
       if (f.y > H + 30 || sx < -70 || sx > W + 70) this.respawn(f, false);
     }
-  }
-
-  private landOnCap(x: number, y0: number, y1: number, r: number) {
-    for (let k = 0; k < this.onCount; k++) {
-      const s = this.onScreen[k];
-      if (x < s.sx || x > s.sx + s.w) continue;
-      const lx = x - s.sx;
-      // between words it falls straight through
-      if (this.capSample(s.cap.lim, s.cap, lx) < 0.5) continue;
-      const top = s.sy + this.baseAt(s.cap, lx) - this.capAt(s.cap, lx);
-      if (y0 < top && y1 >= top) {
-        this.capAdd(s.cap, lx, 0.35 * r);
-        return true;
-      }
-    }
-    return false;
   }
 
   private stepSweep(dt: number) {
@@ -2056,59 +1393,6 @@ export class SnowScene {
     this.driftMean = n ? sum / n : 0;
   }
 
-  private stepCaps(dt: number) {
-    for (let k = 0; k < this.onCount; k++) {
-      const cap = this.onScreen[k].cap;
-      const h = cap.h;
-      const lim = cap.lim;
-      const n = cap.n;
-      // ~80% full after 40 s on screen
-      for (let i = 0; i < n; i++) {
-        const L = lim[i];
-        const v = h[i];
-        if (L > 0.05 && v < L) {
-          const q = v / L;
-          h[i] = v + dt * (L / 36) * (1 - q * q) * (0.4 + Math.random() * 1.2);
-        }
-      }
-      // snow never slides across a gap between words
-      const runs = cap.runs;
-      for (let r = 0; r < runs.length; r += 2) relax(h, runs[r], runs[r + 1], 1.3, 0.3, this.flip);
-      let peak = 0;
-      for (let i = 0; i < n; i++) {
-        const m = SnowScene.capTop(lim[i]);
-        if (h[i] > m) h[i] = m;
-        if (h[i] > peak) peak = h[i];
-      }
-      cap.peak = peak;
-    }
-  }
-
-  /** A hard scroll shakes a third of the snow off the caps on screen. */
-  private shakeCaps() {
-    this.lastShake = this.t;
-    for (let k = 0; k < this.onCount; k++) {
-      const s = this.onScreen[k];
-      const cap = s.cap;
-      if (cap.peak < 1) continue;
-      let vol = 0;
-      for (let i = 0; i < cap.n; i++) {
-        const r = cap.h[i] * 0.35;
-        cap.h[i] -= r;
-        vol += r;
-      }
-      cap.peak *= 0.65;
-      // cap columns -> drift columns
-      vol *= s.w / (cap.n - 1) / DRIFT_COL;
-      const count = clamp(Math.round(vol / 4), 1, 10);
-      const per = vol / count;
-      for (let j = 0; j < count; j++) {
-        const lx = Math.random() * s.w;
-        this.emit(P_CLUMP, s.sx + lx, s.sy + this.baseAt(cap, lx) - this.capAt(cap, lx) - 1, rand(-40, 40), rand(-90, 30), rand(1.3, 2.8), rand(2.5, 3.5), per, 1);
-      }
-    }
-  }
-
   private stepGather(dt: number) {
     if (this.press.phase !== 2) return;
     const g = this.gather;
@@ -2183,7 +1467,6 @@ export class SnowScene {
     for (let i = this.balls.length - 1; i >= 0; i--) {
       const b = this.balls[i];
       b.y -= sd * 0.3;
-      const prevBottom = b.y + b.r;
       b.vy += BALL_GRAVITY * dt;
       b.vx *= drag;
       b.vy *= drag;
@@ -2193,7 +1476,6 @@ export class SnowScene {
       // above the window it simply comes back down
       const gone =
         this.hitSnowman(b) ||
-        this.hitCap(b, prevBottom) ||
         this.hitWall(b) ||
         this.hitDrift(b) ||
         b.y > H + 200 ||
@@ -2223,23 +1505,6 @@ export class SnowScene {
     this.addSplat(side, clamp(b.y, 8, this.h - 8), b.r);
     this.splat(side < 0 ? 0 : this.w, b.y, b.r * 0.7, -side, 0, 0, b.vy * 0.3);
     return true;
-  }
-
-  private hitCap(b: Ball, prevBottom: number) {
-    if (b.vy <= 0) return false;
-    const bottom = b.y + b.r;
-    for (let k = 0; k < this.onCount; k++) {
-      const s = this.onScreen[k];
-      if (b.x < s.sx - b.r * 0.3 || b.x > s.sx + s.w + b.r * 0.3) continue;
-      const lx = clamp(b.x - s.sx, 0, s.w);
-      const top = s.sy + this.baseAt(s.cap, lx) - this.capAt(s.cap, lx);
-      if (prevBottom <= top + 1 && bottom >= top) {
-        this.splat(b.x, top, b.r * 0.8, 0, -1, b.vx, b.vy);
-        this.capMound(s.cap, s.w, lx, b.r * 0.45, b.r * 1.6);
-        return true;
-      }
-    }
-    return false;
   }
 
   private hitSnowman(b: Ball) {
@@ -2466,47 +1731,6 @@ export class SnowScene {
     }
   }
 
-  private capAt(cap: Cap, lx: number) {
-    return this.capSample(cap.h, cap, lx);
-  }
-
-  /** how far below the surface line the stretch under lx sits */
-  private baseAt(cap: Cap, lx: number) {
-    return cap.base[clamp(Math.round((lx / cap.w) * (cap.n - 1)), 0, cap.n - 1)];
-  }
-
-  private capSample(a: Float32Array, cap: Cap, lx: number) {
-    const u = (lx / cap.w) * (cap.n - 1);
-    const i = Math.floor(u);
-    if (i < 0) return a[0];
-    if (i >= cap.n - 1) return a[cap.n - 1];
-    return a[i] + (a[i + 1] - a[i]) * (u - i);
-  }
-
-  /** the most snow a cap column holds (a little over its fill target) */
-  private static capTop(lim: number) {
-    return lim > 0.05 ? lim * 1.25 + 0.2 : 0;
-  }
-
-  private capAdd(cap: Cap, lx: number, amount: number) {
-    const c = Math.round((lx / cap.w) * (cap.n - 1));
-    for (let k = -1; k <= 1; k++) {
-      const i = c + k;
-      if (i < 0 || i >= cap.n) continue;
-      cap.h[i] = Math.min(SnowScene.capTop(cap.lim[i]), cap.h[i] + amount * (k === 0 ? 0.5 : 0.25));
-    }
-  }
-
-  private capMound(cap: Cap, w: number, lx: number, peak: number, hw: number) {
-    const sp = w / (cap.n - 1);
-    for (let i = 0; i < cap.n; i++) {
-      const u = (i * sp - lx) / hw;
-      if (u <= -1 || u >= 1) continue;
-      const b = 1 - u * u;
-      cap.h[i] = Math.min(SnowScene.capTop(cap.lim[i]), cap.h[i] + peak * b * b);
-    }
-  }
-
   /* ------------------------------------------------------------- particles */
 
   private emit(kind: number, x: number, y: number, vx: number, vy: number, r: number, life: number, dep = 0, alpha = 1) {
@@ -2641,7 +1865,6 @@ export class SnowScene {
     ctx.setTransform(d, 0, 0, d, 0, 0);
     ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, this.w, this.h);
-    this.drawCaps();
     this.drawSnowmen();
     this.drawDrift();
     this.drawSnowmanShadows();
@@ -2779,82 +2002,6 @@ export class SnowScene {
       ctx.globalAlpha = a;
       ctx.drawImage(spr, this.px[i] - size / 2, this.py[i] - size / 2, size, size);
     }
-  }
-
-  private capGradient(maxH: number) {
-    const key = Math.round(maxH * 2);
-    let g = this.capGrads.get(key);
-    if (!g) {
-      g = this.ctx.createLinearGradient(0, -key / 2, 0, 1);
-      g.addColorStop(0, SNOW_TOP);
-      g.addColorStop(0.55, SNOW_MID);
-      g.addColorStop(1, SNOW_LOW);
-      this.capGrads.set(key, g);
-    }
-    return g;
-  }
-
-  /**
-   * Caps are drawn in their own coordinates (origin at the left end of the
-   * line the snow sits on), one stretch at a time: the columns rise from the
-   * base and each end bulges a little past the edge it sits on.
-   */
-  private drawCaps() {
-    const ctx = this.ctx;
-    const d = this.dpr;
-    for (let k = 0; k < this.onCount; k++) {
-      const s = this.onScreen[k];
-      const cap = s.cap;
-      if (cap.peak < 0.35) continue;
-      const h = cap.h;
-      const n = cap.n;
-      const sp = s.w / (n - 1);
-      const runs = cap.runs;
-      const ov = Math.min(2.5, 0.1 + cap.peak * 0.2);
-      const fill = this.capGradient(cap.maxH);
-      for (let r = 0; r < runs.length; r += 2) {
-        const a = runs[r];
-        const b = runs[r + 1];
-        if (h[a] + h[b] + h[(a + b) >> 1] < 0.6) continue;
-        ctx.setTransform(d, 0, 0, d, s.sx * d, (s.sy + cap.base[a]) * d);
-        this.capPath(h, a, b, sp, ov);
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = fill;
-        ctx.fill();
-        // a faint shadow line where the snow meets the edge
-        ctx.strokeStyle = CAP_EDGE;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(a * sp, 0.9);
-        ctx.lineTo(b * sp, 0.9);
-        ctx.stroke();
-      }
-    }
-    ctx.setTransform(d, 0, 0, d, 0, 0);
-  }
-
-  /**
-   * The outline of cap columns a..b down to the base: each end swells out
-   * by ov a third of the way up and tucks back in at the base, the way a
-   * pillow of snow sits on a ledge.
-   */
-  private capPath(h: Float32Array, a: number, b: number, sp: number, ov: number) {
-    const ctx = this.ctx;
-    ctx.beginPath();
-    let px = a * sp;
-    let py = -h[a];
-    ctx.moveTo(px + 0.3, 0.9);
-    ctx.bezierCurveTo(px - ov * 1.4, 0.9 + (py - 0.9) * 0.3, px - ov * 1.1, py, px, py);
-    for (let i = a + 1; i <= b; i++) {
-      const x = i * sp;
-      const y = -h[i];
-      ctx.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2);
-      px = x;
-      py = y;
-    }
-    ctx.lineTo(px, py);
-    ctx.bezierCurveTo(px + ov * 1.1, py, px + ov * 1.4, 0.9 + (py - 0.9) * 0.3, px - 0.3, 0.9);
-    ctx.closePath();
   }
 
   private drawBall(x: number, y: number, r: number, rot: number) {
@@ -3062,34 +2209,7 @@ export class SnowScene {
 
   /* -------------------------------------------------------- reduced motion */
 
-  private scheduleStatic(delay: number) {
-    if (!this.live || !this.reduced) return;
-    if (delay < 0) {
-      // a scroll: just redraw, at most once a frame
-      if (!this.staticRaf) this.staticRaf = requestAnimationFrame(this.redrawStatic);
-      return;
-    }
-    window.clearTimeout(this.staticTimer);
-    this.staticTimer = window.setTimeout(() => {
-      if (!this.live || !this.reduced) return;
-      this.query();
-      this.buildStatic();
-      this.drawStatic();
-    }, delay);
-  }
-
-  private redrawStatic = () => {
-    this.staticRaf = 0;
-    if (!this.live || !this.reduced) return;
-    const now = performance.now();
-    if (Math.abs(window.scrollY - this.queryScroll) > this.h * 0.5 && now - this.lastQuery > 300) {
-      this.query(now);
-      this.buildStatic();
-    }
-    this.drawStatic();
-  };
-
-  /** One still picture: a drift at about half height, caps, a few flakes. */
+  /** One still picture: a drift at about half height and a few flakes. */
   private buildStatic() {
     const h = this.dh;
     for (let i = 0; i < this.dn; i++) {
@@ -3103,15 +2223,6 @@ export class SnowScene {
       sum += h[i];
     }
     this.driftMean = this.dn ? sum / this.dn : 0;
-    for (let k = 0; k < this.surfaces.length; k++) {
-      const cap = this.surfaces[k].cap;
-      let peak = 0;
-      for (let i = 0; i < cap.n; i++) {
-        cap.h[i] = cap.lim[i] * 0.6;
-        if (cap.h[i] > peak) peak = cap.h[i];
-      }
-      cap.peak = peak;
-    }
   }
 
   private drawStatic() {
@@ -3120,8 +2231,6 @@ export class SnowScene {
     ctx.setTransform(d, 0, 0, d, 0, 0);
     ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, this.w, this.h);
-    this.placeSurfaces(window.scrollY);
-    this.drawCaps();
     this.drawDrift();
     // flakes at fixed, seeded spots
     const rnd = mulberry32(20241225);
@@ -3165,15 +2274,10 @@ export class SnowScene {
     this.draw();
   }
 
-  /** Development aid: set the drift and the visible caps to a fill level. */
+  /** Development aid: set the drift to a fill level. */
   debugFill(frac: number) {
     for (let i = 0; i < this.dn; i++) this.dh[i] = this.dTarget[i] * frac;
     this.driftPeak = this.hMax;
-    for (let k = 0; k < this.surfaces.length; k++) {
-      const cap = this.surfaces[k].cap;
-      for (let i = 0; i < cap.n; i++) cap.h[i] = cap.lim[i] * frac;
-      cap.peak = cap.maxH * frac;
-    }
   }
 
   debugStats(): SnowStats {
@@ -3186,8 +2290,6 @@ export class SnowScene {
       balls: this.balls.length,
       snowmen: this.snowmen.map((m) => m.balls.length),
       splats: this.splats.filter((s) => s.live).length,
-      surfaces: this.surfaces.length,
-      capsOnScreen: this.onCount,
       driftMean: this.driftMean,
       driftPeak: this.driftPeak,
       driftMax: this.hMax,
