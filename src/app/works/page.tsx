@@ -1,10 +1,11 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 import WorksParticles from "@/components/particles/scenes/WorksParticles";
+import VideoModal, { youTubeId } from "@/components/VideoModal";
 
-// video: the card's badge reads "▶ VIDEO" (otherwise "↗ LINK")
+// video: the card's badge reads "▶ VIDEO" (otherwise "↗ LINK"); a YouTube video plays in a window on this page
 const links: Record<string, { url: string; label: string; video?: boolean }> = {
   node: { url: "https://youtu.be/XWC5lpBEZ9Y", label: "영상 보기", video: true },
   sleev: { url: "https://www.behance.net/gallery/239009133/Sleev", label: "Behance 케이스 스터디" },
@@ -123,6 +124,8 @@ const projects = [
 
 export default function Works() {
   const glowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const [playing, setPlaying] = useState<{ id: string; title: string } | null>(null);
+  const closeVideo = useCallback(() => setPlaying(null), []);
 
   const handleMouseMove = useCallback((e: React.MouseEvent, id: string) => {
     const card = e.currentTarget as HTMLElement;
@@ -158,16 +161,24 @@ export default function Works() {
           <div className="mb-16">
             <p className="font-mono text-xs tracking-[0.3em] text-[#8B5CF6] uppercase mb-4">Selected Works</p>
             <h1 className="text-4xl md:text-5xl font-light tracking-tight gradient-text">Portfolio</h1>
-            <p className="mt-5 flex items-center gap-2 text-sm text-[#ccc]">
+            <p className="mt-5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-[#ccc]">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#8B5CF6] text-[#fafafa] text-xs font-medium">▶ VIDEO</span>
               <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#8B5CF6] text-[#fafafa] text-xs font-medium">↗ LINK</span>
-              표시가 있는 작업은 클릭하면 영상 · 케이스 스터디가 새 창으로 열립니다.
+              <span>표시가 있는 작업은 클릭하면 영상이 이 페이지에서 바로 재생되거나 케이스 스터디가 새 창으로 열립니다.</span>
             </p>
           </div>
 
           {/* Grid */}
           <div className="works-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-px bg-[#1a1a1a]">
             {projects.map((p, i) => (
-              <Card key={p.id} index={i} link={links[p.id]} onMove={(e) => handleMouseMove(e, p.id)} onLeave={(e) => handleMouseLeave(e, p.id)}>
+              <Card
+                key={p.id}
+                index={i}
+                link={links[p.id]}
+                onPlay={links[p.id]?.video && youTubeId(links[p.id].url) ? () => setPlaying({ id: youTubeId(links[p.id].url)!, title: p.title }) : undefined}
+                onMove={(e) => handleMouseMove(e, p.id)}
+                onLeave={(e) => handleMouseLeave(e, p.id)}
+              >
                 {/* Mouse glow overlay */}
                 <div
                   ref={(el) => { if (el) glowRefs.current.set(p.id, el); }}
@@ -259,7 +270,11 @@ export default function Works() {
                   {links[p.id] && (
                     <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-medium text-[#a78bfa] border-b border-[#a78bfa]/50 pb-0.5 group-hover:border-[#a78bfa]">
                       {links[p.id].label}
-                      <span aria-hidden="true" className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5">↗</span>
+                      {links[p.id].video && youTubeId(links[p.id].url) ? (
+                        <span aria-hidden="true" className="text-[0.7em] transition-transform group-hover:scale-110">▶</span>
+                      ) : (
+                        <span aria-hidden="true" className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5">↗</span>
+                      )}
                     </span>
                   )}
                 </div>
@@ -268,6 +283,7 @@ export default function Works() {
           </div>
         </div>
       </div>
+      {playing && <VideoModal id={playing.id} title={playing.title} onClose={closeVideo} />}
     </div>
   );
 }
@@ -275,12 +291,15 @@ export default function Works() {
 function Card({
   index,
   link,
+  onPlay,
   onMove,
   onLeave,
   children,
 }: {
   index: number;
   link?: { url: string; label: string };
+  /** plays the video on this page instead of following the link */
+  onPlay?: () => void;
   onMove: (e: React.MouseEvent) => void;
   onLeave: (e: React.MouseEvent) => void;
   children: React.ReactNode;
@@ -297,6 +316,12 @@ function Card({
       style={{ isolation: "isolate", transition: "transform 0.3s ease-out" }}
       onMouseMove={onMove}
       onMouseLeave={onLeave}
+      onClick={(e) => {
+        // a new-tab click (middle button, Ctrl/⌘, Shift) still opens the video on YouTube
+        if (!onPlay || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        onPlay();
+      }}
     >
       {children}
     </a>
