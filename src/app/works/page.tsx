@@ -12,8 +12,19 @@ const links: Record<string, { url: string; label: string }> = {
 
 const projects = [
   {
-    id: "sleev",
+    id: "node",
     num: "01",
+    title: "NODE",
+    sub: "Seoul National University of Science and Technology · Dept. of Industrial Design · 2026",
+    category: "Industrial Design",
+    awards: [],
+    img: "/pptx/node.webp",
+    imgBg: "black" as const,
+    role: "Design Directing",
+  },
+  {
+    id: "sleev",
+    num: "02",
     title: "SLEEV",
     sub: "Personal Project · 2025",
     category: "Industrial Design",
@@ -25,7 +36,7 @@ const projects = [
   },
   {
     id: "n3",
-    num: "02",
+    num: "03",
     title: "N+3 APPLIANCES",
     sub: "Samsung Electronics · 2024",
     category: "Industrial Design",
@@ -35,7 +46,7 @@ const projects = [
   },
   {
     id: "exofit",
-    num: "03",
+    num: "04",
     title: "EXO-FIT",
     sub: "Samsung Research · 2023",
     category: "Industrial Design",
@@ -49,7 +60,7 @@ const projects = [
   },
   {
     id: "ai-exp",
-    num: "04",
+    num: "05",
     title: "AI EXPERIENCE",
     sub: "Samsung Research · 2022",
     category: "Exhibition Design\nCharacter Design\nIndustrial Design\nMovie Directing",
@@ -61,7 +72,7 @@ const projects = [
   },
   {
     id: "gems",
-    num: "05",
+    num: "06",
     title: "GEMS / NEXT GEMS",
     sub: "Samsung Electronics · 2020",
     category: "Industrial Design",
@@ -73,7 +84,7 @@ const projects = [
   },
   {
     id: "air",
-    num: "06",
+    num: "07",
     title: "AIR POCKET",
     sub: "Samsung Research · 2021",
     category: "Design Directing",
@@ -86,7 +97,7 @@ const projects = [
   },
   {
     id: "rollable",
-    num: "07",
+    num: "08",
     title: "ROLLABLE PHONE",
     sub: "Samsung Electronics · 2019",
     category: "Working Prototype",
@@ -97,7 +108,7 @@ const projects = [
   },
   {
     id: "cockpit",
-    num: "08",
+    num: "09",
     title: "DIGITAL COCKPIT",
     sub: "Samsung Electronics · 2018",
     category: "Automotive Design",

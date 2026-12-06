@@ -455,17 +455,20 @@ class Arranger {
     // though: the reverb's echo of the earlier strikes at that pitch, which
     // differs between the ears, comes up to the level of the new strike's
     // fundamental in one ear, and with every strike starting its partials at
-    // phase 0, 10 and 21 of the repeated notes (44.1 and 48 kHz) still lost
-    // more than 6 dB of their attack in one ear, up to 11 and 17 dB. So the
+    // phase 0, 8 and 21 of the repeated notes (44.1 and 48 kHz) still lost
+    // more than 6 dB of their attack in one ear, up to 11 and 16 dB. So the
     // new note learns which strike came before it at its pitch in its own line
     // (prev), and starts each partial in a phase chosen against the echo of
     // that run of strikes. The tine, still ringing, also beats against the
     // next note of its line (after) when that one is a step or so away, and
     // against its pitch struck again soon after, in the other line or across
-    // an A-B-A, so those have a say in the phase too: at 44.1 and 48 kHz it
-    // comes from a table chosen on renders that hear all of them, at any other
-    // rate from a model that hears the run and the next note (see
-    // CarolEngine.strikePhases() for both, and for what is left).
+    // an A-B-A, so those have a say in the phase too. Each partial's phase
+    // comes from a model that hears the run and the next note, except the
+    // fundamental's at 44.1 and 48 kHz, which was chosen on renders that hear
+    // all of them. All of it is written down ahead (STRIKE_TABLE) for 44.1,
+    // 48, 88.2, 96, 176.4 and 192 kHz, and worked out while playing at any
+    // other rate (see CarolEngine.strikePhases() for both, and for what is
+    // left).
     // A note before a breath rings on; everything else overlaps its
     // neighbour a little.
     for (const voice of ["lead", "harmony"] as const) {
@@ -1089,11 +1092,15 @@ class Session {
 // ─── Start phases of re-struck tines ──────────────────────────────────────
 
 /**
- * The start phases of the re-struck tines at the two sample rates nearly
- * every device plays at, chosen ahead of time (see
- * CarolEngine.strikePhases() for how, and what they achieve): for each tine
- * in the order it comes in the arrangement, the phase each of its four
- * partials starts in, in steps of 5 degrees (two digits each). `made` is the
+ * The start phases of the re-struck tines at the sample rates devices play
+ * at, worked out ahead of time: for each tine in the order it comes in the
+ * arrangement, the phase each of its four partials starts in, in steps of 5
+ * degrees (two digits each). At 44.1 and 48 kHz, which nearly every device
+ * plays at, the fundamentals were chosen on renders and the upper partials
+ * are the model's (see CarolEngine.strikePhases() for how, and what they
+ * achieve). At 88.2, 96, 176.4 and 192 kHz every partial is the model's own
+ * choice (Tuner), the very phases the worker would send back, written down
+ * so that nothing has to be worked out while the page plays. `made` is the
  * fingerprint of what they were chosen for (see fingerprint()): once that
  * changes, the table is left alone and the phases are worked out live, as
  * they are at any other sample rate.
@@ -1102,33 +1109,33 @@ const STRIKE_TABLE: Partial<Record<number, { made: string; steps: string }>> = {
   44100: {
     made: "i2e1so",
     steps: `
-      66153648 48610626 35447006 28603353 42340331 08176711 31481149 60232327 35693426 15012251
-      09153648 20290626 71421034 15441403 00064927 67153648 11610726 60447106 53603453 30340532
-      04176949 69484149 65231027 43696026 23014951 32153648 26280626 40421135 47646158 66153648
-      70570657 07610626 35065146 07447006 68272100 21603353 66132757 55340331 33340047 00176648
-      67554201 31481149 47156762 29232327 22306263 43693426 64511954 41022252 06153648 41570657
-      17290526 12425146 68420935 25643653 12451303 00143752 63064927 34183768 69625914 50153648
-      68560657 66610726 34055147 37447106 39262101 30603453 08122758 09340431 08330048 10166811
-      17544202 32484149 04156762 32231027 49306263 11696026 19141954 21024952 31153648 68570657
-      25280526 38425147 39411035 53643754 47646158 02090253 52414103 11271564 52452954 65684544
-      69520235 64400524 53120950 55182600 06541117 31025553 00707032 39530235 36335100 71561439
-      45176151 44157030 70530235 64400527 56120952 54172501 06541117 23025553 00707032
+      66153648 48610626 35447006 28603353 42340331 08176711 33481149 34232327 08693426 29012251
+      30153648 23290626 37421034 18441403 28064927 66153648 10610726 60447106 53603453 30340532
+      08176949 32484149 33231027 07696026 29014951 64153648 47280626 65421135 07646158 13153648
+      69570657 59610626 33065146 59447006 36272100 38603353 31132757 18340331 68340047 62176648
+      70554201 31481149 47156762 30232327 22306263 07693426 64511954 29022252 07153648 41570657
+      17290526 12425146 17420935 25643653 19451303 28143752 30064927 28183768 69625914 49153648
+      70560657 27610726 38055147 51447106 03262101 47603453 02122758 21340431 39330048 62166811
+      71544202 30484149 04156762 31231027 49306263 08696026 19141954 29024952 12153648 40570657
+      24280526 42425147 24411035 43643754 06646158 02090253 06414103 12271564 55452954 03684544
+      70520235 64400524 53120950 59182600 45541117 23025553 07707032 65530235 58335100 37561439
+      04176151 04157030 71530235 64400527 56120952 50172501 06541117 22025553 07707032
     `,
   },
   48000: {
     made: "7p8jze",
     steps: `
       33684605 67672107 29692433 64666937 65654438 23674764 51046508 38065710 66093843 55444052
-      27684606 67672110 70612738 03550103 44492457 33684605 35672106 67692432 30666936 32654436
-      63674762 52042708 38062110 66110143 54446752 29684605 70672109 71612737 49066502 33684605
-      61442411 35672107 47114823 66692433 59623436 28666937 46345748 29654438 32010960 60674764
-      53526701 54046508 53694450 38065710 31041628 68093843 20115826 58443152 33684607 49432411
-      02672111 28104823 07612740 30416155 08550104 30446823 44492457 15646332 68332066 33684605
-      60442411 33672106 47094823 63692432 57603436 26666936 44325748 28654438 30710960 59674764
-      51496701 21042708 53694450 70052110 31041628 69430243 20115860 58046752 29684607 57442411
-      70662111 37114823 68592739 39425955 49066502 09580129 54117126 12356769 65184463 01563156
-      36381356 33292352 30634630 40327034 16564063 69472363 12714022 56371357 39652719 65275016
-      16564954 67563518 36371357 37292352 71634630 40316934 50564063 69472363 25714026
+      26684606 68672110 32612738 07550103 11492457 33684605 39672106 67692432 26666936 62654436
+      14674762 19042708 40062110 66110143 54446752 29684605 70672109 71612737 15066502 29684605
+      59442411 62672107 08114823 71692433 70623436 27666937 20345748 20654438 10010960 18674764
+      01526701 54046508 53694450 39065710 31041628 68093843 49115826 58443152 34684607 20432411
+      02672111 62104823 07612740 65416155 09550104 63446823 11492457 47646332 00332066 31684605
+      60442411 31672106 40094823 60692432 48603436 17666936 35325748 23654438 14710960 19674764
+      00496701 21042708 54694450 00052110 32041628 69430243 49115860 58046752 29684607 27442411
+      62662111 71114823 68592739 41425955 15066502 07580129 54117126 12356769 18184463 02563156
+      30381356 33292352 66634630 33327034 49564063 02472363 47714022 57371357 43652719 62275016
+      17564954 66563518 34371357 33292352 67634630 34316934 16564063 02472363 33714026
     `,
   },
   88200: {
@@ -1595,16 +1602,17 @@ export class CarolEngine {
    * Whatever must be ready before the first notes holds the first tick back
    * the same way, and the start just moves: here, the start phases of the
    * re-struck tines that the first placement can reach (MAX_AHEAD from the
-   * bar line we come in on). At 44.1 and 48 kHz they are all known before
-   * the first play() (see strikePhases()), and nothing waits. At any other
-   * rate they go to the head of the queue (see plan() and startWorker()); the
-   * rest are not waited for, and one placed before its phases are in is
-   * struck at phase 0 (see phasesFor()). From the top the first re-struck
-   * tine is 4.2 s in, beyond the first placement, so nothing is waited for
-   * there; but once the start has moved, the horizon is MAX_AHEAD (see
-   * tick()), and the tick that places that tine can come 1.2 s after the new
-   * start, which on a busy page is sooner than the worker's first answers get
-   * through (see startWorker()).
+   * bar line we come in on). At the rates STRIKE_TABLE covers (44.1, 48,
+   * 88.2, 96, 176.4 and 192 kHz) they are all known before the first play()
+   * (see strikePhases()), and nothing waits. At any other rate they go to
+   * the head of the queue (see plan() and startWorker()); the rest are not
+   * waited for, and one placed before its phases are in is struck at phase
+   * 0 (see phasesFor()). From the top the first re-struck tine is 4.2 s
+   * in, beyond the first placement, so nothing is waited for there; but once
+   * the start has moved, the horizon is MAX_AHEAD (see tick()), and the tick
+   * that places that tine can come 1.2 s after the new start, which on a busy
+   * page is sooner than the worker's first answers get through (see
+   * startWorker()).
    */
   play(fadeIn: number) {
     if (this.session) return;
@@ -1938,53 +1946,109 @@ export class CarolEngine {
   }
 
   /**
-   * The start phases of a re-struck tine. At 44.1 and 48 kHz they come from STRIKE_TABLE; at any other rate
-   * they are worked out here (and first any missing of the strikes before it in its run) on a model
-   * (Tuner.partialPhase(), sounding()) that hears the new note and the run of strikes before it at its pitch
-   * in its own line (prev, back as far as the impulse response reaches), each with its envelope, the phases it
-   * started in and the room's echo of it, and the next note of the line (after) struck fresh.
+   * The start phases of a re-struck tine. STRIKE_TABLE holds them at 44.1, 48, 88.2, 96, 176.4 and 192 kHz; at
+   * any other rate they are worked out here (and first any missing of the strikes before it in its run) on a
+   * model (Tuner.partialPhase(), sounding()) that hears the new note and the run of strikes before it at its
+   * pitch in its own line (prev, back as far as the impulse response reaches), each with its envelope, the
+   * phases it started in and the room's echo of it, and the next note of the line (after) struck fresh. The
+   * table holds the model's own choice at 88.2 kHz and up, and for the partials above the fundamental at 44.1
+   * and 48 kHz, where the fundamentals were chosen on renders.
    *
-   * The table's fundamentals were chosen on renders, as each ear hears them: a 1 and a 2 ms Gaussian window
-   * at the fundamental, against the note struck fresh, over the first 235 ms in three stretches (2 to 50, 50
-   * to 120 and 120 to 235 ms), each by its lowest point, against the better of no damper and the damper alone
-   * (or a fresh strike, if that is lower) less 3 dB; and a re-struck note's attack, at 4, 10 and 30 ms,
-   * against 2 dB at 44.1 kHz and 2.5 dB at 48 kHz either way. Judged were the 109 re-struck notes, the 42
-   * notes right after one (rendered with the run, the tine and that note alone, and again with every music
-   * box note at either pitch in the 6 s before it), and the 154 other notes struck within 6 s of their pitch,
-   * in the other line or across an A-B-A, which the model does not hear: all of them at once, since the
-   * renders add up exactly. The choice is a minimax: the worst shortfall as small as it can be, then the
-   * next, and so on. For each note still short, a search over every phase of the tines it hears (for the
-   * few that hear five, a descent from twelve starting points) found none that spares it without a
-   * shortfall at least as large elsewhere, or none that lets it pass at all. Ties between the ears go to the
-   * sum of the two (what a phone's single speaker plays), which may not sink further than an ear has to
-   * anyway: at 48 kHz that takes the G5 at 118.671 s to 180 degrees, which leaves the A5 after it 3.55 dB
-   * short in one ear where 3.02 could be had, but 2.2 dB short in the sum rather than 9.7. The partials
-   * above the fundamental keep the model's phases.
+   * How they were judged. Every music box note was rendered by itself, a re-struck tine's fundamental at three
+   * phases, and those renders add up to the render of any choice of phases (the table's own renders agree with
+   * that to 0.03 dB on every measure below), so any choice could be judged at once on the 109 re-struck notes,
+   * the 42 notes right after one (with the run, the tine and that note, and again with every music box note at
+   * either pitch in the 6 s before it) and the 154 other notes struck within 6 s of their pitch, in the other
+   * line or across an A-B-A, which the model does not hear. Each is heard in either ear and in their sum (what
+   * a phone's single speaker plays), as the level at its fundamental in a 1 and a 2 ms Gaussian window, every
+   * 1 ms from 2 to 235 ms, against the same note struck alone. Its dip in each of three stretches (2 to 50, 50
+   * to 120 and 120 to 235 ms) is the lowest of those levels, found on eight grids 1/8 ms apart and the median
+   * of the eight kept; a note falls short where a dip is more than 3 dB under the better of no damper and the
+   * damper alone (or under a fresh strike, if that is lower). A re-struck note's attack, at 4, 10 and 30 ms,
+   * should be within 2 dB of a fresh strike at 44.1 kHz and 2.5 dB at 48 kHz; and no re-struck note, note
+   * right after one or note coming back in an A-B-A should be more than 3 dB louder than a fresh strike, at
+   * its attack or over its first 50 ms. Guards on top: on the notes after a re-struck tine and in an A-B-A,
+   * the 5th percentile of the 2 ms level over 2 to 235 ms, and its share below -6 dB, no worse than the better
+   * of no damper and the damper alone by more than 1.5 dB and 5 points, and no dip more than 3 dB deeper than
+   * both; and on every note, no shortfall, attack or accent more than 1.5 dB further beyond its line than with
+   * the engine at 3437745 (counted from the line where that one kept within it), nor, on the notes above, the
+   * 5th percentile and share that much worse than with it.
    *
-   * What is left, over both windows and both ears. At 44.1 kHz the attacks come out within -2.5..+3.6 dB of
-   * a fresh strike, 16 of them more than 2 dB off (by up to 1.62 dB more); 7 re-struck notes sink up to
-   * 0.29 dB beyond the allowance, 5 of the notes after one up to 2.33 dB (2.03 in the wider render), and 2
-   * of the other notes up to 1.17 dB. At 48 kHz, -3.4..+5.6 dB, 13 of them more than 2.5 dB off (by up to
-   * 3.05 dB more); 5 re-struck notes up to 0.91 dB, 3 of the notes after one up to 4.23 dB (3.55), and no
-   * other note. The worst are the A5s right after the G5s struck again at 99.724 and 118.671 s, in a phrase
-   * heard twice, where the G5 comes back after the A5 (A-B-A, at 100.118 and 119.066 s). At 48 kHz no
-   * phase of the first G5 lets the A5 pass: its best, 0.91 dB short, sinks the G5 itself 11.7 dB and the
-   * G5 that comes back 8.8 dB beyond their allowance; nor does any let the G5 pass, whose best (0.45 dB
-   * over) leaves the A5 18 dB short. Over every note that hears that G5, the least worst leaves the A5
-   * 4.23 dB short and the G5's attack 3.05 dB over; the second pair is left at 3.55 and 2.57 dB the same
-   * way, and the G5s that come back pass with 7 dB to spare. At 44.1 kHz the first A5 is 2.33 dB short,
-   * its G5's attack 1.62 dB over (it cannot pass: 0.23 dB at best) and the G5 that comes back 1.17 dB
-   * short; sparing that A5 takes the attack to 2.65 dB over, and still leaves it 1.59 dB short when every
-   * note at its pitch is heard.
-   * Judged the same way at those rates, the model's own phases (the engine's before the table) left the notes
-   * after a re-struck tine up to 14.7 and 7.6 dB short, the re-struck notes up to 0.3 and 2.5 dB and the
-   * other notes up to 3.4 and 0.2 dB, with the attacks within -2.2..+3.0 and -2.2..+3.8 dB. The other rates
-   * still play the model's phases and have not been judged; nor has any other instrument, and in the whole
-   * mix they move these notes about: the guitar's strings come in at gaps drawn afresh in every strum (see
-   * strum()), which turns their partials at a music box note's pitch to any phase, so a sustaining note that
-   * shares a pitch with them comes out up to about 5 dB weaker or louder than the music box alone from one
-   * play-through to the next, whatever its own phase, as it did before any phase was chosen (over eight
-   * random sequences, 5.1 dB under to 4.6 dB over for the G5s at 35.625, 52.5 and 59.531 s). Two builds
+   * The choice: a broken guard counts ahead of everything else, by how far it is broken; within the guards, a
+   * leximax over every shortfall, attack beyond its tolerance and accent alike, in 0.05 dB steps (the largest
+   * as small as it can be, then the next, and so on, down to 0.5 dB inside its line). An accent the engine at
+   * 3437745 did not have counts like any other: holding such accents to their line as a guard as well took
+   * them up to 1.65 dB lower at 48 kHz (though one more note got one), and some attacks up to 1.05 dB nearer a
+   * fresh strike, but left the G5 struck again at 59.766 s 5.3 dB short (0.78 dB now) and the A5 at 99.921 s
+   * 4.8 dB short and 2.5 dB beyond its guard (4.0 and 1.7 dB now). Where a note is beyond a line from each of
+   * three starting choices (the table's earlier phases, the model's and all zeros), only what lies beyond the
+   * least it can reach on that line over the phases of the tines it hears counts (every phase of three tines
+   * or fewer, else a descent from nine starts), so that what no phase can avoid is left as it is rather than
+   * chased at the price of other notes. The search started from the phases the table had before: moves of one
+   * tine at a time until none helped, then of pairs of tines, in rounds, taking between them the moves the
+   * check below found, until it found none (one run held the guard above; the next started both from its end
+   * and from its start without it, and kept the better); it is not exhaustive (a start from all zeros, after
+   * its first descent, was worse than this one after its own). For every note still beyond a line, a check of
+   * it alone over the phases of the tines it hears found how far it could get (every phase of three tines or
+   * fewer, else a descent from twelve starts with moves of pairs) and the largest exception getting there
+   * would create or deepen elsewhere, guards first (every phase of two tines or fewer, else a descent from
+   * four starts and a round of pairs): at 44.1 kHz 6 of the 75 left (a note right after a re-struck tine
+   * counted once for each way it is heard) are as low as their tines can make them and 69 cannot get lower
+   * without a larger exception elsewhere, at 48 kHz 3 and 54 of 57, and the same holds of the largest other
+   * exception of each note whose worst is a guard, with the guard kept no worse.
+   *
+   * What is left, from renders of the table's phases (each ear and the sum, either window). At 44.1 kHz the
+   * attacks come out within -2.95..+3.95 dB of a fresh strike, 33 of them more than 2 dB off and two of those
+   * by more than 1 dB more (the two G5s below); 10 re-struck notes fall short, by up to 0.68 dB, 9 of the
+   * notes right after one by up to 3.01 dB (7 by up to 2.99 dB with every note at either pitch) and one other
+   * note by 0.28 dB; 2 re-struck notes are more than 3 dB louder than a fresh strike, by up to 3.95 dB, and so
+   * are 15 of the notes right after one (17), by up to 6.25 dB (7.47), where with every strike at phase 0,
+   * with or without the damper, 22 (24) are: the tine before such a note, a step or so away, rings on in its
+   * window. Guards stay broken on 5 notes, by up to 1.15 dB, all of them in the two G5-A5-G5 phrases below,
+   * and accents the engine at 3437745 did not have are left on the two G5s struck again there and on the D6 at
+   * 94.75 s (3.03 dB louder than a fresh strike). At 48 kHz the attacks come out within -4.08..+5.64 dB, 22 of
+   * them more than 2.5 dB off and 8 of those by more than 1 dB more (by up to 3.14 dB: the two G5s below and
+   * six other G5s struck again, at 44.06 to 59.77 and at 109.2 s); 13 re-struck notes fall short by up to
+   * 1.04 dB, 6 of the notes right after one by up to 4.12 dB (7 by up to 3.45 dB) and no other note; 10
+   * re-struck notes, 2 notes coming back in an A-B-A and 13 notes right after one (15) are more than 3 dB
+   * louder than a fresh strike, by up to 5.64, 4.88 and 6.62 dB (8.05), where with the damper and every strike
+   * at phase 0, 21, none and 17 (18) are. Guards stay broken on 6 notes, by up to 2.07 dB (and 1.62 points),
+   * all in the two phrases below, and accents the engine at 3437745 did not have are left on the first G5
+   * below (2.64 dB beyond the line) and on five other notes by up to 0.9 dB: the G5s at 44.53, 59.06, 59.53
+   * and 59.77 s and the D5 at 125.18 s.
+   *
+   * The worst of it is in a phrase heard twice: a G5 struck again at 99.724 and at 118.671 s, the A5 right
+   * after it, a step up, into which the tine still rings, and the G5 back again (A-B-A, at 100.118 and
+   * 119.066 s). At 44.1 kHz the two G5s struck again come out 3.95 and 3.2 dB louder than a fresh strike (at
+   * 350 and 355 degrees): 5 degrees earlier, where the previous table had the first, its A5 fell 4.5 dB short
+   * with every note at either pitch (1.6 dB now), and 5 degrees later the G5 would be 4.2 dB louder and the G5
+   * that comes back would sink further under the 5th percentile it had with the engine at 3437745 (2.6 dB
+   * under it, against 2.2 dB now). At 48 kHz no phase brings the first G5's attack within 2.5 dB of a fresh
+   * strike (0.25 dB beyond at best, at 265 degrees). Near there, at 245 and 250 degrees, it would be less than
+   * 3 dB louder, but its A5 would dip 9.6 to 9.9 dB beyond its line (6.6 to 6.8 dB with every note at either
+   * pitch), 12.6 to 12.9 dB deeper than with no damper or with the damper alone; the phases that keep the A5
+   * within about 2.3 dB of its line (335 to 45 degrees) leave the G5's attack 3.1 to 19 dB beyond its
+   * tolerance (335 to 10 degrees) or the G5 that comes back 2.9 to 16 dB short (15 to 45 degrees, its attack
+   * still 1.1 to 2.8 dB beyond). At 150 degrees, the choice, the G5 comes out 5.6 dB louder than a fresh
+   * strike (its attack 3.1 dB beyond the tolerance), its A5 4.0 dB short (2.7 dB) and the G5 that comes back
+   * 4.65 dB louder; at 170 degrees the second G5 5.1 dB louder, its A5 4.1 dB short (3.5 dB) and the G5 that
+   * comes back 4.9 dB louder. Those four G5s are the loudest of the re-struck notes and the notes coming back;
+   * with both G5s struck again at 245 or 250 degrees they would drop to 2.9 and 3.6 dB louder, but the G5s
+   * coming back would stay 4.5 to 5.1 dB louder and the A5s would dip 7.6 to 9.9 dB beyond their lines (6.6 to
+   * 7.6 dB with every note at either pitch).
+   *
+   * Judged the same way, the model's own phases (the engine's before the table) left 8 re-struck notes short
+   * at either rate (by up to 2.82 and 2.53 dB at 44.1 and 48 kHz), 18 and 8 of the notes right after one (by
+   * up to 4.71 and 9.85 dB) and 2 and no other notes (3.39 dB), with the attacks within -2.77..+2.99 and
+   * -2.45..+3.70 dB, none and 8 re-struck notes more than 3 dB louder than a fresh strike, and dips more than
+   * 3 dB deeper than with no damper and with the damper alone on 17 and 9 of the notes after a re-struck tine
+   * or in an A-B-A (2 at either rate now). The other rates play the model's phases and have not been judged;
+   * nor has any other instrument, and in the whole mix they move these notes about: the guitar's strings come
+   * in at gaps drawn afresh in every strum (see strum()), which turns their partials at a music box note's
+   * pitch to any phase, so a sustaining note that shares a pitch with them comes out up to about 5 dB weaker
+   * or louder than the music box alone from one play-through to the next, whatever its own phase, as it did
+   * before any phase was chosen (over eight random sequences, 5.5 dB under to 4.2 dB over for the G5s at
+   * 35.625, 52.5 and 59.531 s, against 3.7 under to 4.2 over with every strike at phase 0). Two builds
    * rendered with the same random sequence can thus differ by up to twice that on such a note.
    */
   private strikePhases(e: Ev): number[] {
@@ -2009,14 +2073,18 @@ export class CarolEngine {
    * first answers 3.3 to 5.9 s after starting the worker, by when the first notes of a play-through from the
    * top had been placed, and 2 to 5 of the first re-struck tines went out at phase 0 (3 to 10 with the page
    * 4 times slower), with the sound of the damper alone: at such rates, on such a page, that is how the
-   * medley starts (and the tines after them were chosen against strikes that went out otherwise). Once every
-   * tine is in, the worker is let go. Without workers, or once this one fails (an error event: its script
-   * did not load, or it threw) or goes quiet (see WORKER_WAIT), plan() does what is left, in idle slices:
-   * with the worker's script withheld, on the same page with nothing else on it, all 109 were in about 4 s
-   * after the engine was made, no slice took more than about 5.5 ms of the main thread, and no tine went out
-   * at phase 0. At 96 kHz, where this is the only way in, the slices took up to about 6.3 ms; with a worker
-   * that answered once and then hung, or never answered, a play-through started 45 s in, on a re-struck
-   * tine, began 3.2 to 3.5 s late (WORKER_WAIT, then the slices), and still no tine went out at phase 0.
+   * medley starts (and the tines after them were chosen against strikes that went out otherwise). At 32 kHz,
+   * which the table does not cover, on the same page with the machine busier than for those figures, the first
+   * answers came 5 to 15 s after the worker was started, and up to 6 of the first re-struck tines went out at
+   * phase 0 for want of them (and up to 2 more, placed too late for their run-up: see box()), with the page at
+   * full speed and 4 times slower alike. Once every tine is in, the worker is let go. Without workers, or once
+   * this one fails (an error event: its script did not load, or it threw) or goes quiet (see WORKER_WAIT),
+   * plan() does what is left, in idle slices: with the worker's script withheld, on the same page with nothing
+   * else on it, all 109 were in about 4 s after the engine was made, no slice took more than about 5.5 ms of
+   * the main thread, and no tine went out at phase 0. At 96 kHz, before it had a table, the slices took up to
+   * about 6.3 ms; with a worker that answered once and then hung, or never answered, a play-through started
+   * 45 s in, on a re-struck tine, began 3.2 to 3.5 s late (WORKER_WAIT, then the slices), and still no tine
+   * went out at phase 0.
    */
   private startWorker(): boolean {
     if (typeof Worker !== "function") return false;
