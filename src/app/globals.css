@@ -205,15 +205,29 @@ html.theme-white canvas:not(.particle-hero):not(.particle-canvas):not(.snow-canv
 
 /* ── Christmas theme: a deep winter night. It is a dark theme (the html
    element also carries theme-black); only the dark surfaces turn navy. ── */
-html.theme-christmas body {
-  background-color: #070d1a !important;
-  background-image:
+html.theme-christmas {
+  --winter-glow:
     radial-gradient(120% 70% at 50% -12%, rgba(64, 98, 170, 0.2), transparent 62%),
     radial-gradient(100% 55% at 50% 112%, rgba(40, 72, 128, 0.24), transparent 66%);
+}
+html.theme-christmas body {
+  background-color: #070d1a !important;
+  background-image: var(--winter-glow);
   background-attachment: fixed;
 }
 html.theme-christmas nav { background-color: rgba(7, 13, 26, 0.82) !important; border-color: #16233b !important; }
 html.theme-christmas [class~="bg-[#0a0a0a]"] { background-color: #070d1a !important; }
+/* An opaque card meant to look like the page round it (Activities' lecture
+   cards, over the particle map) carries the page's glow too, fixed to the
+   view as the page's is, or it shows as a darker box where the glow is.
+   (Only where a fixed background stays fixed: iOS would draw it on the card
+   itself.) */
+@media (hover: hover) and (pointer: fine) {
+  html.theme-christmas [data-pitem="card"][class~="bg-[#0a0a0a]"] {
+    background-image: var(--winter-glow);
+    background-attachment: fixed;
+  }
+}
 html.theme-christmas [class~="bg-[#0a0a0a]/80"] { background-color: rgb(7 13 26 / 0.8) !important; }
 html.theme-christmas [class~="bg-[#0a0a0a]/90"] { background-color: rgb(7 13 26 / 0.9) !important; }
 html.theme-christmas [class~="bg-[#0a0a0a]/95"] { background-color: rgb(7 13 26 / 0.95) !important; }

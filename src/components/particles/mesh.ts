@@ -100,7 +100,12 @@ interface Ripple {
 
 /** indices are packed into the keys of ties and facets: the nodes, then the cursor and the points around its ring */
 const KEY = 1024;
+/** nodes in a fresh web (beyond that it takes longer ties) ... */
 const MAX_NODES = 760;
+/** ... and in one that has reached out into a growing view (fewer than KEY - 1 - MAX_COLLAR) */
+const CAP = 880;
+/** how much of the web a shrinking view may leave out of sight (beyond its margin) before it is let go, px */
+const SLACK = 140;
 const MAX_COLLAR = 24;
 const MAX_DEG = 14;
 /** alpha buckets, finer towards faint (alpha = max * (level / LEVELS)^2) */
@@ -120,6 +125,20 @@ function level(alpha: number, max: number) {
   return Math.min(LEVELS - 1, Math.floor(Math.sqrt(alpha / max) * LEVELS));
 }
 
+/** The tie length, margin and number of nodes of a fresh web across a view of w × h. */
+function plan(w: number, h: number) {
+  let a = clamp(w * 0.052, 58, 78);
+  const pad = Math.round(a * 1.25);
+  const area = (w + 2 * pad) * (h + 2 * pad);
+  // (a triangular web with ties of length a has 2 / (sqrt(3) a^2) nodes per px^2)
+  let n = Math.round((area * 1.1547) / (a * a));
+  if (n > MAX_NODES) {
+    n = MAX_NODES;
+    a = Math.sqrt((area * 1.1547) / n);
+  }
+  return { a, pad, n: Math.max(n, 12) };
+}
+
 export class MeshLayer {
   /** Christmas theme colours */
   snowy = false;
@@ -129,9 +148,15 @@ export class MeshLayer {
   private ctx: CanvasRenderingContext2D | null;
   private w = 1;
   private h = 1;
-  /** the size of the view the web was last laid out for (see resize()) */
+  /**
+   * The frame the web lies in: the view it was laid out for, and as much
+   * more as the view has grown into since (see resize()). With the margin
+   * round it, the nodes wrap round it and the current repeats across it.
+   */
   private lw = 1;
   private lh = 1;
+  /** the fraction of a node still owed to the stretches the web has reached out into */
+  private spare = 0;
   private dpr = 1;
   private active = false;
   /** typical length of a tie, px */
@@ -197,16 +222,26 @@ export class MeshLayer {
   start(ringR: number) {
     this.ringR = ringR;
     this.active = true;
-    this.nodes = [];
     this.hole = 0;
     this.hubOn = 0;
     this.struck = 99;
     this.ghost.s = 0;
+    this.relay();
+    this.wipe();
+  }
+
+  /** A fresh web across the view. */
+  private relay() {
     this.lw = this.w;
     this.lh = this.h;
-    this.scatter(this.layout());
-    this.settle(6);
-    this.wipe();
+    this.spare = 0;
+    this.nodes = [];
+    const n = this.layout();
+    const { pad } = this;
+    this.add(n, -pad, -pad, this.lw + pad, this.lh + pad, 7);
+    this.alloc();
+    this.reset();
+    this.settle(6, 0, -pad, -pad, this.lw + pad, this.lh + pad);
   }
 
   stop() {
@@ -220,41 +255,114 @@ export class MeshLayer {
     this.ctx?.clearRect(0, 0, this.canvas.width, this.canvas.height);
   }
 
-  /** The size of the view (also while there is no web: the next one starts at that size). */
+  /**
+   * The size of the view (also while there is no web: the next one starts at
+   * that size). The web stays where it is as the view changes, so nothing in
+   * view moves or flickers. A view that grows has the web reach out into it:
+   * the stretch past the web's frame (a margin out of view) is filled in as
+   * densely as the rest, step by step as a window edge is dragged. A view
+   * that shrinks keeps the web out of sight until more than SLACK px of it
+   * is, and then lets go of that. (A phone's toolbar sliding in and out
+   * changes the height all the time.) Only a view that wants ties of quite
+   * another length, or more nodes than the web may have, gets a fresh web.
+   */
   resize(w: number, h: number, dpr: number) {
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
     this.dpr = dpr;
-    if (!this.active) {
-      this.w = w;
-      this.h = h;
-      return;
-    }
-    // Keep the web where it is relative to the view, but only on a real
-    // change of layout: a phone's toolbar sliding in and out changes the
-    // height all the time, and stretching the web with it makes it jump.
-    // (Against the size it was laid out for, so that small steps, as from
-    // a window edge dragged, still add up to one.)
-    const kx = w / this.w;
-    const ky = h / this.h;
-    const relayout = Math.abs(w - this.lw) > 1 || Math.abs(h - this.lh) > 140;
     this.w = w;
     this.h = h;
-    if (!relayout || !Number.isFinite(kx) || !Number.isFinite(ky)) {
-      this.fitFlow();
+    if (!this.active) return;
+    if (Math.abs(plan(w, h).a - this.a) > this.a * 0.15) {
+      this.relay();
       return;
     }
-    this.lw = w;
-    this.lh = h;
-    const pad0 = this.pad;
-    const n = this.layout();
-    const sx = (w + 2 * this.pad) / (w + 2 * pad0 * kx);
-    const sy = (h + 2 * this.pad) / (h + 2 * pad0 * ky);
-    for (const o of this.nodes) {
-      o.x = (o.x + pad0) * kx * sx - this.pad;
-      o.y = (o.y + pad0) * ky * sy - this.pad;
+    const { pad } = this;
+    const nodes = this.nodes;
+    const n0 = nodes.length;
+    // Let go of what is well out of view (the nodes keep their order) ...
+    let keep: Int32Array | null = null;
+    if (this.lw - w > SLACK || this.lh - h > SLACK) {
+      if (this.lw - w > SLACK) this.lw = w;
+      if (this.lh - h > SLACK) this.lh = h;
+      const xm = this.lw + pad;
+      const ym = this.lh + pad;
+      keep = new Int32Array(n0);
+      let k = 0;
+      for (let i = 0; i < n0; i++) {
+        const o = nodes[i];
+        if (o.x <= xm && o.y <= ym) {
+          keep[i] = k;
+          nodes[k++] = o;
+        } else keep[i] = -1;
+      }
+      nodes.length = k;
     }
-    if (n !== this.nodes.length) this.scatter(n);
+    // ... and reach out into what has come into view.
+    if (w > this.lw) {
+      this.reach(this.lw + pad, -pad, w + pad, this.lh + pad);
+      this.lw = w;
+    }
+    if (h > this.lh) {
+      this.reach(-pad, this.lh + pad, this.lw + pad, h + pad);
+      this.lh = h;
+    }
+    if (nodes.length > CAP) {
+      this.relay();
+      return;
+    }
+    if (keep || nodes.length !== n0) {
+      this.alloc();
+      this.renumber(keep, n0);
+    }
+    this.fitFlow();
+  }
+
+  /** Fills a stretch the web reaches out into, x0..x1 × y0..y1, as densely as the rest. */
+  private reach(x0: number, y0: number, x1: number, y1: number) {
+    // (a triangular web with ties of length a has 2 / (sqrt(3) a^2) nodes per px^2)
+    this.spare += ((x1 - x0) * (y1 - y0) * 1.1547) / (this.a * this.a);
+    const k = Math.floor(this.spare);
+    this.spare -= k;
+    const from = this.nodes.length;
+    this.add(k, x0, y0, x1, y1, 12);
+    // (a wide stretch is evened out as a fresh web is; a narrow one, from a
+    // window edge dragged, would only be pressed against its far side)
+    if (Math.min(x1 - x0, y1 - y0) >= this.a) this.settle(4, from, x0, y0, x1, y1);
+  }
+
+  /**
+   * The ties, facets and runs of light name nodes by number: after nodes
+   * have come or gone they follow, so the web goes on as it was. keep: each
+   * old node's new number, or -1 for one that has gone (null: all kept, in
+   * order, and any new ones added after them). From n0 on, the old numbers
+   * were the cursor's own points, which now follow the nodes.
+   */
+  private renumber(keep: Int32Array | null, n0: number) {
+    const n1 = this.nodes.length;
+    const re = (i: number) => (i >= n0 ? i - n0 + n1 : keep ? keep[i] : i);
+    const ties = new Map<number, number>();
+    for (const [key, v] of this.ties) {
+      const j = re(key % KEY);
+      const i = re(Math.floor(key / KEY));
+      if (i >= 0 && j >= 0) ties.set(i * KEY + j, v);
+    }
+    const faces = new Map<number, number>();
+    for (const [key, v] of this.faces) {
+      const l = re(key % KEY);
+      const ij = Math.floor(key / KEY);
+      const j = re(ij % KEY);
+      const i = re(Math.floor(ij / KEY));
+      if (i >= 0 && j >= 0 && l >= 0) faces.set((i * KEY + j) * KEY + l, v);
+    }
+    this.ties = ties;
+    this.faces = faces;
+    this.signals = this.signals.filter((s) => {
+      s.from = re(s.from);
+      s.to = re(s.to);
+      return s.from >= 0 && s.to >= 0;
+    });
+    this.hubTies.length = 0;
   }
 
   /** a click: a wave of light runs out through the web */
@@ -265,38 +373,27 @@ export class MeshLayer {
     if (Math.hypot(x - this.cx, y - this.cy) < this.ringR * 1.5) this.struck = 0;
   }
 
-  /** Sets the tie length and margin for the view; returns how many nodes it takes. */
+  /** Sets the tie length and margin for the web's frame; returns how many nodes it takes. */
   private layout() {
-    const { w, h } = this;
-    let a = clamp(w * 0.052, 58, 78);
-    const pad = Math.round(a * 1.25);
-    const area = (w + 2 * pad) * (h + 2 * pad);
-    // (a triangular web with ties of length a has 2 / (sqrt(3) a^2) nodes per px^2)
-    let n = Math.round((area * 1.1547) / (a * a));
-    if (n > MAX_NODES) {
-      n = MAX_NODES;
-      a = Math.sqrt((area * 1.1547) / n);
-    }
+    const { a, pad, n } = plan(this.lw, this.lh);
     this.a = a;
     this.pad = pad;
     // (the points around the ring: about a tie's length apart)
     this.collar = clamp(Math.round((2 * Math.PI * this.ringR) / (0.95 * a)), 8, MAX_COLLAR);
     this.fitFlow();
-    return Math.max(n, 12);
+    return n;
   }
 
-  /** Brings the web to n nodes, evenly: each new one goes to the emptiest of a few random spots. */
-  private scatter(n: number) {
-    const { w, h, pad } = this;
+  /** Adds k nodes in x0..x1 × y0..y1, evenly: each goes to the emptiest of a few random spots there. */
+  private add(k: number, x0: number, y0: number, x1: number, y1: number, tries: number) {
     const list = this.nodes;
-    if (list.length > n) list.length = n;
-    while (list.length < n) {
+    for (let m = 0; m < k; m++) {
       let bx = 0;
       let by = 0;
       let bd = -1;
-      for (let c = 0; c < 7; c++) {
-        const x = -pad + Math.random() * (w + 2 * pad);
-        const y = -pad + Math.random() * (h + 2 * pad);
+      for (let c = 0; c < tries; c++) {
+        const x = x0 + Math.random() * (x1 - x0);
+        const y = y0 + Math.random() * (y1 - y0);
         let d = Infinity;
         for (let i = 0; i < list.length; i++) {
           const dx = list[i].x - x;
@@ -326,24 +423,31 @@ export class MeshLayer {
         trail: 0,
       });
     }
+  }
+
+  /** Buffers for as many nodes as there are. */
+  private alloc() {
+    const n = this.nodes.length;
     this.px = new Float64Array(n + 1 + MAX_COLLAR);
     this.py = new Float64Array(n + 1 + MAX_COLLAR);
     this.push = new Float32Array(n * 2);
     this.deg = new Uint8Array(n);
     this.adj = new Int16Array(n * MAX_DEG);
-    this.reset();
   }
 
-  /** Evens a new web out before it is seen: nodes too close step apart, a few rounds. */
-  private settle(rounds: number) {
-    const { w, h, pad } = this;
+  /**
+   * Evens nodes out before they are seen, those from `from` on (new ones,
+   * kept to x0..x1 × y0..y1): nodes too close step apart, a few rounds. (An
+   * older node stays put, and the new one steps away by both shares.)
+   */
+  private settle(rounds: number, from: number, x0: number, y0: number, x1: number, y1: number) {
     const nodes = this.nodes;
     const keep = this.a * 0.8;
     for (let r = 0; r < rounds; r++) {
-      for (let i = 0; i < nodes.length; i++) {
-        const p = nodes[i];
-        for (let j = i + 1; j < nodes.length; j++) {
-          const o = nodes[j];
+      for (let j = Math.max(1, from); j < nodes.length; j++) {
+        const o = nodes[j];
+        for (let i = 0; i < j; i++) {
+          const p = nodes[i];
           const dx = p.x - o.x;
           if (dx > keep || dx < -keep) continue;
           const dy = p.y - o.y;
@@ -351,16 +455,22 @@ export class MeshLayer {
           if (d2 >= keep * keep || d2 < 1e-6) continue;
           const d = Math.sqrt(d2);
           const f = ((keep - d) * 0.3) / d;
-          p.x += dx * f;
-          p.y += dy * f;
-          o.x -= dx * f;
-          o.y -= dy * f;
+          if (i >= from) {
+            p.x += dx * f;
+            p.y += dy * f;
+            o.x -= dx * f;
+            o.y -= dy * f;
+          } else {
+            o.x -= 2 * dx * f;
+            o.y -= 2 * dy * f;
+          }
         }
       }
     }
-    for (const n of nodes) {
-      n.x = n.qx = clamp(n.x, -pad, w + pad);
-      n.y = n.qy = clamp(n.y, -pad, h + pad);
+    for (let i = from; i < nodes.length; i++) {
+      const n = nodes[i];
+      n.x = n.qx = clamp(n.x, x0, x1);
+      n.y = n.qy = clamp(n.y, y0, y1);
     }
   }
 
@@ -375,14 +485,14 @@ export class MeshLayer {
   }
 
   /**
-   * The current's wave numbers: nodes wrap around the margin, so it has to
-   * repeat with that period (or it could point outwards on both sides of the
-   * seam and pile the nodes up there). Each is rounded to a whole number of
-   * waves, and each term rescaled to keep its speed.
+   * The current's wave numbers: nodes wrap around the margin of the web's
+   * frame, so it has to repeat with that period (or it could point outwards
+   * on both sides of the seam and pile the nodes up there). Each is rounded
+   * to a whole number of waves, and each term rescaled to keep its speed.
    */
   private fitFlow() {
-    const Lx = this.w + 2 * this.pad;
-    const Ly = this.h + 2 * this.pad;
+    const Lx = this.lw + 2 * this.pad;
+    const Ly = this.lh + 2 * this.pad;
     const q = (k0: number, L: number) => (2 * Math.PI * Math.max(1, Math.round((k0 * L) / (2 * Math.PI)))) / L;
     const f = this.fk;
     f[0] = q(0.0042, Lx);
@@ -432,6 +542,9 @@ export class MeshLayer {
     const ctx = this.ctx;
     if (!ctx || !this.active) return;
     const { w, h, a, pad } = this;
+    // (the web's frame: see resize())
+    const fw = this.lw;
+    const fh = this.lh;
     const nodes = this.nodes;
     const N = nodes.length;
     const ringR = this.ringR;
@@ -443,10 +556,10 @@ export class MeshLayer {
 
     /* ----------------------------------------------------------- cursor */
     // A pointer that comes back somewhere else leaves the old opening to
-    // close where it was. (A quick one covers more than that in a frame at
-    // 30 fps or after a stall, so the bar rises with its speed; one that
-    // comes back has none.)
-    const leapt = Math.hypot(m.x - this.hx, m.y - this.hy) > Math.max(160, 3 * speed * dt);
+    // close where it was. (Only one the stage set down afresh, as it comes
+    // back or a new touch lands: a quick one can cover as much in a frame at
+    // 30 fps or after a stall, and it is still on its way.)
+    const leapt = m.jump && Math.hypot(m.x - this.hx, m.y - this.hy) > 160;
     if (leapt && (this.hole > 0.02 || this.hubOn > 0.02)) {
       if (this.hole > this.ghost.s) {
         this.ghost.x = this.cx;
@@ -544,12 +657,12 @@ export class MeshLayer {
         n.vy += (ty - n.vy) * Math.min(1, dt * 1.2);
         n.x += n.vx * dt;
         n.y += n.vy * dt - scrollDelta * (0.22 + 0.14 * n.z);
-        // Wrap around the margin; a node far out re-enters at the opposite
-        // margin instead of appearing inside the view.
-        if (n.x < -pad) n.x = Math.max(n.x + w + 2 * pad, w + pad * 0.5);
-        else if (n.x > w + pad) n.x = Math.min(n.x - w - 2 * pad, -pad * 0.5);
-        if (n.y < -pad) n.y = Math.max(n.y + h + 2 * pad, h + pad * 0.5);
-        else if (n.y > h + pad) n.y = Math.min(n.y - h - 2 * pad, -pad * 0.5);
+        // Wrap around the margin of the frame; a node far out re-enters at
+        // the opposite margin instead of appearing inside the view.
+        if (n.x < -pad) n.x = Math.max(n.x + fw + 2 * pad, fw + pad * 0.5);
+        else if (n.x > fw + pad) n.x = Math.min(n.x - fw - 2 * pad, -pad * 0.5);
+        if (n.y < -pad) n.y = Math.max(n.y + fh + 2 * pad, fh + pad * 0.5);
+        else if (n.y > fh + pad) n.y = Math.min(n.y - fh - 2 * pad, -pad * 0.5);
       }
     }
 

@@ -20,8 +20,9 @@
  * fade). Stopping fades that graph out and drops it, so a note that is still
  * ringing can never come back when the music starts again.
  *
- * This module is only ever loaded with import(), the first time music
- * starts, and it touches no browser globals at import time.
+ * This module is loaded with import() the first time music starts (and, at
+ * sample rates STRIKE_TABLE does not cover, by the start-phase worker through
+ * tuner.worker.ts), and it touches no browser globals at import time.
  */
 
 import { PLAN, SONGS, barBeats, chordInfo, parseChords, parseMelody, type PlanStep, type ScoreChord, type SongId } from "./score";

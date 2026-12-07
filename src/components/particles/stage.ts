@@ -67,6 +67,8 @@ export interface MouseState {
   idle: number;
   /** true once the visitor has moved a pointer at all */
   moved: boolean;
+  /** set down where it is this frame rather than eased there: it came back after leaving, or a new touch landed */
+  jump: boolean;
 }
 
 /**
@@ -455,7 +457,7 @@ export class ParticleStage {
   private trail: HTMLCanvasElement;
   private tctx: CanvasRenderingContext2D;
   private fadeAcc = 0;
-  private mouse: MouseState = { x: -9999, y: -9999, vx: 0, vy: 0, on: 0, present: false, touch: false, finger: false, idle: 999, moved: false };
+  private mouse: MouseState = { x: -9999, y: -9999, vx: 0, vy: 0, on: 0, present: false, touch: false, finger: false, idle: 999, moved: false, jump: false };
   private rawMouse = { x: -9999, y: -9999, t: 0, inside: false };
   /** where the pointer was over the last half second, a knot every 0.15 s
    *  (newest first), and when the newest knot was set: the parting holds
@@ -1224,6 +1226,7 @@ export class ParticleStage {
       }
     }
     this.reentry = false;
+    m.jump = snapped;
     const ivx = snapped ? 0 : (m.x - px) / dt;
     const ivy = snapped ? 0 : (m.y - py) / dt;
     m.vx += (clamp(ivx, -4000, 4000) - m.vx) * Math.min(1, dt * 12);
