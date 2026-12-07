@@ -155,8 +155,13 @@ export class MeshLayer {
    */
   private lw = 1;
   private lh = 1;
-  /** the fraction of a node still owed to the stretches the web has reached out into */
-  private spare = 0;
+  /**
+   * The fraction of a node still owed to the stretches the web has reached
+   * out into, sideways and downwards. (Kept apart: one carry shared by both,
+   * on a window corner dragged a pixel at a time, would settle into giving
+   * the nodes to one side for many steps on end, in stripes.)
+   */
+  private spare = [0, 0];
   private dpr = 1;
   private active = false;
   /** typical length of a tie, px */
@@ -234,14 +239,14 @@ export class MeshLayer {
   private relay() {
     this.lw = this.w;
     this.lh = this.h;
-    this.spare = 0;
+    this.spare[0] = this.spare[1] = 0;
     this.nodes = [];
     const n = this.layout();
     const { pad } = this;
     this.add(n, -pad, -pad, this.lw + pad, this.lh + pad, 7);
     this.alloc();
     this.reset();
-    this.settle(6, 0, -pad, -pad, this.lw + pad, this.lh + pad);
+    this.settle(6, 0, this.w, this.h);
   }
 
   stop() {
@@ -267,9 +272,13 @@ export class MeshLayer {
    * another length, or more nodes than the web may have, gets a fresh web.
    */
   resize(w: number, h: number, dpr: number) {
+    if (!Number.isFinite(w) || !Number.isFinite(h)) return;
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
     this.dpr = dpr;
+    // (what was in view until now)
+    const w0 = this.w;
+    const h0 = this.h;
     this.w = w;
     this.h = h;
     if (!this.active) return;
@@ -300,12 +309,14 @@ export class MeshLayer {
     }
     // ... and reach out into what has come into view.
     if (w > this.lw) {
-      this.reach(this.lw + pad, -pad, w + pad, this.lh + pad);
+      const x0 = this.lw + pad;
       this.lw = w;
+      this.reach(0, x0, -pad, w + pad, this.lh + pad, w0, h0);
     }
     if (h > this.lh) {
-      this.reach(-pad, this.lh + pad, this.lw + pad, h + pad);
+      const y0 = this.lh + pad;
       this.lh = h;
+      this.reach(1, -pad, y0, this.lw + pad, h + pad, w0, h0);
     }
     if (nodes.length > CAP) {
       this.relay();
@@ -318,17 +329,21 @@ export class MeshLayer {
     this.fitFlow();
   }
 
-  /** Fills a stretch the web reaches out into, x0..x1 × y0..y1, as densely as the rest. */
-  private reach(x0: number, y0: number, x1: number, y1: number) {
+  /**
+   * Fills a stretch the web reaches out into, x0..x1 × y0..y1 (sideways,
+   * axis 0, or downwards, 1; the frame already takes it in), as densely as
+   * the rest. A wide one is evened out as a fresh web is, together with the
+   * nodes that were out of the view of ow × oh until now. (A narrow one, from
+   * a window edge dragged, would only be pressed against its far side.)
+   */
+  private reach(axis: 0 | 1, x0: number, y0: number, x1: number, y1: number, ow: number, oh: number) {
     // (a triangular web with ties of length a has 2 / (sqrt(3) a^2) nodes per px^2)
-    this.spare += ((x1 - x0) * (y1 - y0) * 1.1547) / (this.a * this.a);
-    const k = Math.floor(this.spare);
-    this.spare -= k;
+    this.spare[axis] += ((x1 - x0) * (y1 - y0) * 1.1547) / (this.a * this.a);
+    const k = Math.floor(this.spare[axis]);
+    this.spare[axis] -= k;
     const from = this.nodes.length;
     this.add(k, x0, y0, x1, y1, 12);
-    // (a wide stretch is evened out as a fresh web is; a narrow one, from a
-    // window edge dragged, would only be pressed against its far side)
-    if (Math.min(x1 - x0, y1 - y0) >= this.a) this.settle(4, from, x0, y0, x1, y1);
+    if (Math.min(x1 - x0, y1 - y0) >= this.a) this.settle(4, from, ow, oh);
   }
 
   /**
@@ -384,9 +399,15 @@ export class MeshLayer {
     return n;
   }
 
-  /** Adds k nodes in x0..x1 × y0..y1, evenly: each goes to the emptiest of a few random spots there. */
+  /**
+   * Adds k nodes in x0..x1 × y0..y1, evenly: each goes to the emptiest of a
+   * few random spots there. (Measured round the frame, as the nodes wrap
+   * round it: across its edges there are nodes too.)
+   */
   private add(k: number, x0: number, y0: number, x1: number, y1: number, tries: number) {
     const list = this.nodes;
+    const Lx = this.lw + 2 * this.pad;
+    const Ly = this.lh + 2 * this.pad;
     for (let m = 0; m < k; m++) {
       let bx = 0;
       let by = 0;
@@ -396,8 +417,10 @@ export class MeshLayer {
         const y = y0 + Math.random() * (y1 - y0);
         let d = Infinity;
         for (let i = 0; i < list.length; i++) {
-          const dx = list[i].x - x;
-          const dy = list[i].y - y;
+          let dx = Math.abs(list[i].x - x);
+          let dy = Math.abs(list[i].y - y);
+          if (dx > Lx * 0.5) dx = Lx - dx;
+          if (dy > Ly * 0.5) dy = Ly - dy;
           const dd = dx * dx + dy * dy;
           if (dd < d) d = dd;
         }
@@ -436,26 +459,44 @@ export class MeshLayer {
   }
 
   /**
-   * Evens nodes out before they are seen, those from `from` on (new ones,
-   * kept to x0..x1 × y0..y1): nodes too close step apart, a few rounds. (An
-   * older node stays put, and the new one steps away by both shares.)
+   * Evens nodes out before they are seen: nodes too close step apart, a few
+   * rounds, round the frame as they wrap round it (so none pile up at its
+   * edges). Only the new ones, from `from` on, and those that were out of
+   * the view of ow × oh until now move: a node in view stays put, and one
+   * too close to it steps away by both shares.
    */
-  private settle(rounds: number, from: number, x0: number, y0: number, x1: number, y1: number) {
+  private settle(rounds: number, from: number, ow: number, oh: number) {
     const nodes = this.nodes;
+    const N = nodes.length;
+    const { pad } = this;
+    const Lx = this.lw + 2 * pad;
+    const Ly = this.lh + 2 * pad;
+    const free = new Uint8Array(N);
+    for (let i = 0; i < N; i++) {
+      const p = nodes[i];
+      if (i >= from || p.x < 0 || p.y < 0 || p.x > ow || p.y > oh) free[i] = 1;
+    }
     const keep = this.a * 0.8;
     for (let r = 0; r < rounds; r++) {
-      for (let j = Math.max(1, from); j < nodes.length; j++) {
+      for (let j = 0; j < N; j++) {
+        if (!free[j]) continue;
         const o = nodes[j];
-        for (let i = 0; i < j; i++) {
+        for (let i = 0; i < N; i++) {
+          // (a pair of free nodes once, from the later one)
+          if (i === j || (free[i] && i > j)) continue;
           const p = nodes[i];
-          const dx = p.x - o.x;
+          let dx = p.x - o.x;
+          if (dx > Lx * 0.5) dx -= Lx;
+          else if (dx < -Lx * 0.5) dx += Lx;
           if (dx > keep || dx < -keep) continue;
-          const dy = p.y - o.y;
+          let dy = p.y - o.y;
+          if (dy > Ly * 0.5) dy -= Ly;
+          else if (dy < -Ly * 0.5) dy += Ly;
           const d2 = dx * dx + dy * dy;
           if (d2 >= keep * keep || d2 < 1e-6) continue;
           const d = Math.sqrt(d2);
           const f = ((keep - d) * 0.3) / d;
-          if (i >= from) {
+          if (free[i]) {
             p.x += dx * f;
             p.y += dy * f;
             o.x -= dx * f;
@@ -466,11 +507,21 @@ export class MeshLayer {
           }
         }
       }
+      for (let i = 0; i < N; i++) {
+        if (!free[i]) continue;
+        const n = nodes[i];
+        if (n.x < -pad) n.x += Lx;
+        else if (n.x >= this.lw + pad) n.x -= Lx;
+        if (n.y < -pad) n.y += Ly;
+        else if (n.y >= this.lh + pad) n.y -= Ly;
+      }
     }
-    for (let i = from; i < nodes.length; i++) {
+    for (let i = 0; i < N; i++) {
+      if (!free[i]) continue;
       const n = nodes[i];
-      n.x = n.qx = clamp(n.x, x0, x1);
-      n.y = n.qy = clamp(n.y, y0, y1);
+      // (and none left outside it)
+      n.x = n.qx = clamp(n.x, -pad, this.lw + pad);
+      n.y = n.qy = clamp(n.y, -pad, this.lh + pad);
     }
   }
 
