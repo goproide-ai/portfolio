@@ -116,7 +116,9 @@ export default function AIDesign() {
         <div className="max-w-6xl mx-auto">
           {/* Header */}
           <div data-phead className="mb-16">
-            <p className="font-mono text-xs tracking-[0.3em] text-[#8B5CF6] uppercase mb-4">Design + AI + Education</p>
+            {/* (On phones under 400 px the label closes up a little, so that
+                the map emblem still fits beside it: see HeadlineMapParticles.) */}
+            <p className="font-mono text-xs tracking-[0.2em] min-[400px]:tracking-[0.3em] text-[#8B5CF6] uppercase mb-4">Design + AI + Education</p>
             <h1 className="text-4xl md:text-5xl font-light tracking-tight mb-4">
               <span className="gradient-text">Activities</span>
             </h1>
@@ -160,7 +162,7 @@ export default function AIDesign() {
                   data-pitem="card"
                   data-ptitle={l.headline ?? l.title}
                   data-city={l.city}
-                  className="group relative overflow-hidden border border-[#1a1a1a] hover:border-[#8B5CF6]/40 transition-colors"
+                  className="group relative overflow-hidden bg-[#0a0a0a] border border-[#1a1a1a] hover:border-[#8B5CF6]/40 transition-colors"
                 >
                   <div className="relative aspect-[3/4] w-full overflow-hidden">
                     {l.img ? (
@@ -200,7 +202,10 @@ export default function AIDesign() {
               <blockquote className="text-xl md:text-2xl font-light text-[#ccc] leading-relaxed mb-8">
                 &ldquo;A designer who thrives in the era of AI&rdquo;
               </blockquote>
-              <div className="grid grid-cols-2 md:grid-cols-5 min-[56.25rem]:grid-cols-3 xl:grid-cols-5 gap-3">
+              {/* (Five across only while the section spans the width; in the
+                  54% column of wide screens, two and then three, and five
+                  again from xl.) */}
+              <div className="grid grid-cols-2 md:max-[900px]:grid-cols-5 min-[56.25rem]:grid-cols-3 xl:grid-cols-5 gap-3">
                 {["Flexible\nAttitude","Complex\nContext","Prompt\nEngineering","Refined\nTaste","Detail\nObsession"].map((m) => (
                   <div key={m} className="p-3 border border-[#1a1a1a] hover:border-[#8B5CF6]/30 transition-colors">
                     <p className="text-xs font-mono text-[#8B5CF6] whitespace-pre-line leading-6">{m}</p>

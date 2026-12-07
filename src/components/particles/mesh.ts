@@ -129,6 +129,9 @@ export class MeshLayer {
   private ctx: CanvasRenderingContext2D | null;
   private w = 1;
   private h = 1;
+  /** the size of the view the web was last laid out for (see resize()) */
+  private lw = 1;
+  private lh = 1;
   private dpr = 1;
   private active = false;
   /** typical length of a tie, px */
@@ -199,6 +202,8 @@ export class MeshLayer {
     this.hubOn = 0;
     this.struck = 99;
     this.ghost.s = 0;
+    this.lw = this.w;
+    this.lh = this.h;
     this.scatter(this.layout());
     this.settle(6);
     this.wipe();
@@ -228,15 +233,19 @@ export class MeshLayer {
     // Keep the web where it is relative to the view, but only on a real
     // change of layout: a phone's toolbar sliding in and out changes the
     // height all the time, and stretching the web with it makes it jump.
+    // (Against the size it was laid out for, so that small steps, as from
+    // a window edge dragged, still add up to one.)
     const kx = w / this.w;
     const ky = h / this.h;
-    const relayout = Math.abs(w - this.w) > 1 || Math.abs(h - this.h) > 140;
+    const relayout = Math.abs(w - this.lw) > 1 || Math.abs(h - this.lh) > 140;
     this.w = w;
     this.h = h;
     if (!relayout || !Number.isFinite(kx) || !Number.isFinite(ky)) {
       this.fitFlow();
       return;
     }
+    this.lw = w;
+    this.lh = h;
     const pad0 = this.pad;
     const n = this.layout();
     const sx = (w + 2 * this.pad) / (w + 2 * pad0 * kx);
@@ -434,8 +443,10 @@ export class MeshLayer {
 
     /* ----------------------------------------------------------- cursor */
     // A pointer that comes back somewhere else leaves the old opening to
-    // close where it was.
-    const leapt = Math.hypot(m.x - this.hx, m.y - this.hy) > 160;
+    // close where it was. (A quick one covers more than that in a frame at
+    // 30 fps or after a stall, so the bar rises with its speed; one that
+    // comes back has none.)
+    const leapt = Math.hypot(m.x - this.hx, m.y - this.hy) > Math.max(160, 3 * speed * dt);
     if (leapt && (this.hole > 0.02 || this.hubOn > 0.02)) {
       if (this.hole > this.ghost.s) {
         this.ghost.x = this.cx;

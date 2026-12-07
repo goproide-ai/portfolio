@@ -1171,7 +1171,9 @@ export class ParticleStage {
     this.net.snowy = this.snowing;
     // (particles called into a shape have left their orbit rings)
     this.net.orbit = 1 - clamp(reveal, 0, 1);
-    this.net.step(this.t, dt, m, this.isLight, reduced, this.revealMul, reduced ? 0 : sd);
+    // (it fades through a change of theme with the particles, and takes
+    // the new colours while out of sight)
+    this.net.step(this.t, dt, m, this.isLight, reduced, this.revealMul * this.modeFade, reduced ? 0 : sd);
   }
 
   private frame(now: number, skipDraw = false) {
