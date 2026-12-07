@@ -47,7 +47,7 @@ export default function ContactParticles() {
       memory: 0.8,
       wander: false,
       clickFlash: true,
-      network: "mesh",
+      web: true,
       scenes: [
         { id: "orbit", reveal: 0, lens: 0, sigma: 0, sharpen: 0, parts: () => [] },
         {

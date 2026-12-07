@@ -1,5 +1,5 @@
 import Link from "next/link";
-import NewsParticles from "@/components/particles/scenes/NewsParticles";
+import HeadlineMapParticles from "@/components/particles/scenes/HeadlineMapParticles";
 import FeaturedNewsCard from "@/components/FeaturedNewsCard";
 
 const featured = [
@@ -155,11 +155,11 @@ const others = [
 export default function News() {
   return (
     <div className="relative min-h-screen overflow-hidden">
-      <NewsParticles />
+      <HeadlineMapParticles name="news" fallback="Press & Media" />
 
       <div className="relative z-10 py-20 px-6">
         <div className="max-w-6xl mx-auto">
-          <div className="mb-16" data-pnews-head>
+          <div className="mb-16" data-phead>
             <p className="font-mono text-xs tracking-[0.3em] text-[#8B5CF6] uppercase mb-4">Press & Media</p>
             <h1 className="text-4xl md:text-5xl font-light tracking-tight gradient-text mb-4">News</h1>
             <p className="text-base text-[#ccc] max-w-lg leading-8">
@@ -170,7 +170,7 @@ export default function News() {
           {/* Featured */}
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6 mb-16">
             {featured.map((n) => (
-              <div key={n.id} data-pnews="featured" data-ptitle={n.title} data-city={n.city} className="grid">
+              <div key={n.id} data-pitem="card" data-ptitle={n.title} data-city={n.city} className="grid">
                 <FeaturedNewsCard {...n} />
               </div>
             ))}
@@ -187,7 +187,7 @@ export default function News() {
                 href={n.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                data-pnews
+                data-pitem
                 data-ptitle={n.title}
                 data-city={n.city}
                 className="group flex items-center gap-4 md:gap-6 py-5 px-3 md:px-4 border-b border-[#1a1a1a] hover:bg-[#111] transition-colors"

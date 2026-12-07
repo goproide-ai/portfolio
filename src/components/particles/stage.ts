@@ -8,7 +8,7 @@
 import { GLParticles, TEX_W } from "./engine";
 import { TextOcclusion } from "./readability";
 import { buildScene, writePart, type BuiltScene, type Part } from "./shapes";
-import { NetLayer, type NetMode } from "./network";
+import { MeshLayer } from "./mesh";
 
 export type Layer = "back" | "front";
 
@@ -269,8 +269,8 @@ export interface PageConfig {
   /** this page's own snowfall in the Christmas theme */
   snow?: SnowLook;
   scenes: SceneDef[];
-  /** canvas overlay: a living constellation (see network.ts) */
-  network?: NetMode;
+  /** canvas overlay: a fine web across the whole background (see mesh.ts) */
+  web?: boolean;
   /** scroll/pointer source other than the main window (same-origin iframe) */
   frame?: () => HTMLIFrameElement | null;
   /** first appearance: sweep-in from left to right across [x0, x1] */
@@ -422,7 +422,7 @@ class Mixer {
 
 export class ParticleStage {
   private gl: GLParticles | null = null;
-  private net: NetLayer;
+  private net: MeshLayer;
   private cfg: PageConfig = AMBIENT;
   private built: BuiltScene[] = [];
   private sceneParams: SceneParams[] = [];
@@ -521,7 +521,7 @@ export class ParticleStage {
   private glowCol: Rgb = DEFAULT_PALETTE.glow ?? [1, 1, 1];
 
   constructor(readonly canvas: HTMLCanvasElement, readonly netCanvas: HTMLCanvasElement) {
-    this.net = new NetLayer(netCanvas);
+    this.net = new MeshLayer(netCanvas);
     this.trail = document.createElement("canvas");
     const tctx = this.trail.getContext("2d", { willReadFrequently: false });
     if (!tctx) throw new Error("2d context unavailable");
@@ -789,7 +789,7 @@ export class ParticleStage {
     this.clicks[k * 4 + 2] = 0;
     this.clicks[k * 4 + 3] = Math.max(0, this.opt("clickStrength"));
     this.clickAge[k] = 0;
-    if (this.cfg.network) this.net.pulse(x, y);
+    if (this.cfg.web) this.net.pulse(x, y);
     if (this.opt("clickFlash")) this.triggerFlash(0.3);
   }
 
@@ -926,7 +926,8 @@ export class ParticleStage {
     this.text.schedule(this.t + 0.25);
     this.attachFrame();
     this.applyLayer();
-    this.net.setMode(next.network ?? null, this.mobile, next.mouseRadius ?? DEFAULTS.mouseRadius);
+    if (next.web) this.net.start(next.mouseRadius ?? DEFAULTS.mouseRadius);
+    else this.net.stop();
     this.rebuild();
   }
 
@@ -951,7 +952,7 @@ export class ParticleStage {
     if (parent) parent.style.mixBlendMode = blend;
     this.canvas.style.mixBlendMode = "normal";
     this.netCanvas.style.mixBlendMode = "normal";
-    this.netCanvas.style.display = this.cfg.network ? "block" : "none";
+    this.netCanvas.style.display = this.cfg.web ? "block" : "none";
   }
 
   private attachFrame() {
@@ -1166,7 +1167,7 @@ export class ParticleStage {
    * into a shape, 0..1.
    */
   private stepNet(dt: number, m: MouseState, reduced: boolean, sd: number, reveal: number) {
-    if (!this.cfg.network) return;
+    if (!this.cfg.web) return;
     this.net.snowy = this.snowing;
     // (particles called into a shape have left their orbit rings)
     this.net.orbit = 1 - clamp(reveal, 0, 1);
@@ -1264,7 +1265,7 @@ export class ParticleStage {
     // particles (a heavy page would otherwise lower the tier for the whole
     // visit). Only the lens memory keeps fading, so that no stale wake waits
     // for the next page.
-    const empty = clamp(this.opt("population"), 0, 1) <= 0 && !cfg.network;
+    const empty = clamp(this.opt("population"), 0, 1) <= 0 && !cfg.web;
     if (!empty) this.emptyShown = false;
     else if (this.emptyShown && (!this.ready || this.readyFired)) {
       this.updateTrail(dt);

@@ -45,6 +45,13 @@ export interface EngineHooks {
   onTitle?(title: string): void;
   /** an event was just placed (development: the store keeps a ring buffer of these) */
   onEvent?(e: ScheduledEvent): void;
+  /**
+   * Starts the worker that works out start phases ahead of play (see CarolEngine.startWorker()), on
+   * tuner.worker.ts. The caller starts it, so that this module, which the worker runs, refers to no
+   * worker itself: a worker that leads back to its own module sends Turbopack's production build
+   * round in an endless loop. Without it, slices of this thread's idle time do the work.
+   */
+  worker?(): Worker;
 }
 
 export interface RenderResult {
@@ -2087,10 +2094,11 @@ export class CarolEngine {
    * went out at phase 0.
    */
   private startWorker(): boolean {
-    if (typeof Worker !== "function") return false;
+    const start = this.hooks.worker;
+    if (!start || typeof Worker !== "function") return false;
     let worker: Worker;
     try {
-      worker = new Worker(new URL("./synth.ts", import.meta.url), { type: "module" });
+      worker = start();
     } catch {
       return false;
     }
@@ -2404,17 +2412,17 @@ interface TunerReply {
 }
 
 /** The little of a dedicated worker's global scope that serveTuner() uses. */
-interface TunerScope {
+export interface TunerScope {
   onmessage: ((m: MessageEvent<TunerAsk>) => void) | null;
   postMessage(reply: TunerReply): void;
 }
 
 /**
- * Answers CarolEngine.startWorker() in the worker it starts on this module: works out the start phases it
+ * Answers CarolEngine.startWorker() in the worker it starts (on tuner.worker.ts): works out the start phases it
  * asks for, one tine a task, so that a new order (a play-through coming in at another bar) is read in
  * between, and posts each tine's back as soon as it has them.
  */
-function serveTuner(scope: TunerScope) {
+export function serveTuner(scope: TunerScope) {
   const restruck = arrangement().events.filter((e) => e.prev);
   const sent = new Set<Ev>();
   let tuner: Tuner | null = null;
@@ -2447,6 +2455,3 @@ function serveTuner(scope: TunerScope) {
   };
 }
 
-// the worker CarolEngine starts runs this module too, and serves it there
-const workerScope = (globalThis as { WorkerGlobalScope?: abstract new () => unknown }).WorkerGlobalScope;
-if (workerScope && globalThis instanceof workerScope) serveTuner(globalThis as unknown as TunerScope);

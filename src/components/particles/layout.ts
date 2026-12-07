@@ -6,17 +6,17 @@ export function clamp01(v: number) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
+/** True when the window is scrolled (not at the top) to the very end. */
+function atPageEnd() {
+  const doc = document.documentElement;
+  return window.scrollY > 0 && window.scrollY + window.innerHeight >= doc.scrollHeight - 4;
+}
+
 /**
  * Index of the last anchor whose top edge has passed the reference line.
  * At the very end of the page the last sections may never reach the line,
  * so any anchor that is on screen by then counts.
  */
-/** True when the window is scrolled (not at the top) to the very end. */
-export function atPageEnd() {
-  const doc = document.documentElement;
-  return window.scrollY > 0 && window.scrollY + window.innerHeight >= doc.scrollHeight - 4;
-}
-
 export function activeAnchor(els: ReadonlyArray<Element | null>, h: number, line = 0.55) {
   let idx = 0;
   const atEnd = atPageEnd();
@@ -25,16 +25,6 @@ export function activeAnchor(els: ReadonlyArray<Element | null>, h: number, line
     if (r && r.height > 0 && (r.top <= h * line || (atEnd && r.top < h * 0.9))) idx = i;
   }
   return idx;
-}
-
-/**
- * 0 while the element's top is below the viewport, rising to 1 when its top
- * reaches `end` (fraction of the viewport height from the top).
- */
-export function enterProgress(el: Element | null, h: number, end = 0.35) {
-  const r = el?.getBoundingClientRect();
-  if (!r) return 0;
-  return clamp01((h - r.top) / (h * (1 - end)));
 }
 
 /** A box on the "stage" side of the viewport: right half on wide screens, centred on phones. */

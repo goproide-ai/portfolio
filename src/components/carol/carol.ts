@@ -78,6 +78,13 @@ function audioContextClass(): typeof AudioContext | undefined {
   return w.AudioContext ?? w.webkitAudioContext;
 }
 
+/**
+ * Starts the engine's start-phase worker (see EngineHooks.worker in synth.ts). It is started from here
+ * rather than from the engine's module, which the worker runs: a worker that leads back to its own
+ * module sends Turbopack's production build round in an endless loop.
+ */
+const startTuner = () => new Worker(new URL("./tuner.worker.ts", import.meta.url), { type: "module" });
+
 function loadEngine() {
   // a failed load is not kept, so the next start asks for the chunk again
   return (engineModule ??= import("./synth").catch((err: unknown) => {
@@ -165,7 +172,7 @@ export function startCarol(): void {
   loadEngine().then(
     (mod) => {
       if (gen !== generation || ctx !== c) return;
-      engine = mod.createEngine(c, { onTitle, onEvent: devRing ? devRing.push : undefined });
+      engine = mod.createEngine(c, { onTitle, onEvent: devRing ? devRing.push : undefined, worker: startTuner });
       update({ starting: false });
       // the tab was hidden while the engine loaded: start when it is visible again
       if (document.hidden) hiddenPause = true;
