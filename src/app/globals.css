@@ -220,12 +220,26 @@ html.theme-christmas [class~="bg-[#0a0a0a]"] { background-color: #070d1a !import
 /* An opaque card meant to look like the page round it (Activities' lecture
    cards, over the particle map) carries the page's glow too, fixed to the
    view as the page's is, or it shows as a darker box where the glow is.
-   (Only where a fixed background stays fixed: iOS would draw it on the card
-   itself.) */
+   The glow is a layer fixed to the view that the card cuts out (clip-path),
+   not a fixed background, which would have Chromium scroll the whole page
+   on the main thread, behind the particles' work. The layer covers the
+   card's own border, so the outline draws it again (the border colour
+   below). (Only for a mouse: iOS would not keep the page's own glow fixed.
+   And it stays put only while no ancestor of the card is transformed.) */
 @media (hover: hover) and (pointer: fine) {
   html.theme-christmas [data-pitem="card"][class~="bg-[#0a0a0a]"] {
+    clip-path: inset(0);
+    outline: 1px solid #16233b;
+    outline-offset: -1px;
+  }
+  html.theme-christmas [data-pitem="card"][class~="bg-[#0a0a0a]"]::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background-color: #070d1a;
     background-image: var(--winter-glow);
-    background-attachment: fixed;
   }
 }
 html.theme-christmas [class~="bg-[#0a0a0a]/80"] { background-color: rgb(7 13 26 / 0.8) !important; }

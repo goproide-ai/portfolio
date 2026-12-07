@@ -231,6 +231,8 @@ export class MeshLayer {
     this.hubOn = 0;
     this.struck = 99;
     this.ghost.s = 0;
+    // (where the cursor was when the web last ran is not where it is now)
+    this.hx = this.hy = NaN;
     this.relay();
     this.wipe();
   }
@@ -623,9 +625,11 @@ export class MeshLayer {
       for (const key of this.ties.keys()) if (key % KEY >= N) this.ties.delete(key);
       for (const key of this.faces.keys()) if (key % KEY >= N) this.faces.delete(key);
     }
-    // the stretch the cursor covered this frame (none if it has only just arrived)
-    const lx = leapt || on < 0.02 ? m.x : this.hx;
-    const ly = leapt || on < 0.02 ? m.y : this.hy;
+    // the stretch the cursor covered this frame (none if it has only just
+    // arrived, or the web has: a pointer already on the page as it starts)
+    const anew = leapt || on < 0.02 || Number.isNaN(this.hx);
+    const lx = anew ? m.x : this.hx;
+    const ly = anew ? m.y : this.hy;
     this.hx = m.x;
     this.hy = m.y;
     const hx = this.hx;

@@ -202,11 +202,12 @@ export default function AIDesign() {
               <blockquote className="text-xl md:text-2xl font-light text-[#ccc] leading-relaxed mb-8">
                 &ldquo;A designer who thrives in the era of AI&rdquo;
               </blockquote>
-              {/* (Five across only while the section spans the width, under
-                  900 px; in the 54% column of wide screens three, and five
-                  again from xl. Those two go by rem, so with a larger
-                  default font the chips keep to two until the column has
-                  room for three.) */}
+              {/* (Two across on phones; five while the section spans the
+                  width, from md up to 900 px; three in the 54% column of
+                  wide screens, and five again from xl. md, 56.25rem and xl
+                  go by rem: with a larger default font (from about 18.75
+                  px) there is no five-across band under 900 px, and the
+                  chips keep to two until the column has room for three.) */}
               <div className="grid grid-cols-2 md:max-[900px]:grid-cols-5 min-[56.25rem]:grid-cols-3 xl:grid-cols-5 gap-3">
                 {["Flexible\nAttitude","Complex\nContext","Prompt\nEngineering","Refined\nTaste","Detail\nObsession"].map((m) => (
                   <div key={m} className="p-3 border border-[#1a1a1a] hover:border-[#8B5CF6]/30 transition-colors">
