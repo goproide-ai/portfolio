@@ -1,11 +1,11 @@
 "use client";
 
 /**
- * Contact: every loose particle is drawn to the cursor and orbits it, over a
- * fine web that covers the whole background, parts around the orbit and
- * lights up along the way the cursor goes. When the visitor pauses (or
- * points at the email button) the particles settle into the email address
- * itself.
+ * Contact: loose particles drift over a fine web that covers the whole
+ * background, and settle into the email address itself. The page does not
+ * follow a mouse (orbit rings round the cursor, and the web parting round
+ * them and lighting up along its way, made it stutter on desktops): it runs
+ * as on a touch screen, where a finger still draws them for a moment.
  */
 
 import { useEffect } from "react";
@@ -27,9 +27,9 @@ export default function ContactParticles() {
     let ghosted = "";
     let wanted = -1;
     let since = 0;
-    // Only a mouse (or trackpad) resting on the page may hand the address
-    // to the particles: on touch screens and for keyboard visitors the real
-    // text stays visible, since they cannot see it by hovering.
+    // Only with a mouse (or trackpad) may the particles take over the
+    // address: on touch screens and for keyboard visitors the real text
+    // stays visible.
     const finePointer = matchMedia("(hover: hover) and (pointer: fine)");
 
     const unregister = api.register({
@@ -48,6 +48,7 @@ export default function ContactParticles() {
       wander: false,
       clickFlash: true,
       web: true,
+      cursor: false,
       scenes: [
         { id: "orbit", reveal: 0, lens: 0, sigma: 0, sharpen: 0, parts: () => [] },
         {
@@ -90,7 +91,8 @@ export default function ContactParticles() {
         // Once the particles have mostly spelled the address, the real
         // (small) one fades out beneath them; it is still there to click and
         // copy, and returns the moment the particles leave.
-        const resting = finePointer.matches && m.present && !m.touch;
+        // (the mouse is not followed here, so it is never "present")
+        const resting = finePointer.matches && !m.touch;
         const ghost = f.ready && want === 1 && resting && f.t - since > 1.1 && !f.reduced ? "1" : "0";
         if (ghost !== ghosted) {
           ghosted = ghost;

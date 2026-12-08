@@ -273,6 +273,9 @@ export interface PageConfig {
   scenes: SceneDef[];
   /** canvas overlay: a fine web across the whole background (see mesh.ts) */
   web?: boolean;
+  /** false: a mouse (or trackpad) is not followed: the page runs as on a
+   *  touch screen nobody is touching (fingers still are, as they come and go) */
+  cursor?: boolean;
   /** scroll/pointer source other than the main window (same-origin iframe) */
   frame?: () => HTMLIFrameElement | null;
   /** first appearance: sweep-in from left to right across [x0, x1] */
@@ -1204,7 +1207,9 @@ export class ParticleStage {
     const m = this.mouse;
     const raw = this.rawMouse;
     m.idle = (now - raw.t) / 1000;
-    m.present = raw.inside && m.moved;
+    // (a page may leave the mouse alone: PageConfig.cursor)
+    const unheeded = cfg.cursor === false && !m.touch;
+    m.present = raw.inside && m.moved && !unheeded;
     const k = 1 - Math.exp(-dt * 30);
     const px = m.x;
     const py = m.y;
@@ -1262,6 +1267,8 @@ export class ParticleStage {
     pv.ly = raw.y;
     const target = m.present ? (m.touch && m.idle > 1.2 ? 0 : 1) : 0;
     m.on += (target - m.on) * Math.min(1, dt * (target > m.on ? 6 : 2.5));
+    // (gone at once: no rings or parting form round it as such a page starts)
+    if (unheeded) m.on = 0;
     this.partIn += (target - this.partIn) * Math.min(1, dt * 20);
 
     // ---- an empty field (population 0, as on Sleev): once it has been cleared
