@@ -157,6 +157,8 @@ html.theme-white [class~="bg-[#0a0a0a]"] { background-color: #f5f5f5 !important;
 html.theme-white [class~="bg-[#111]"] { background-color: #eee !important; }
 html.theme-white [class~="bg-[#000]"] { background-color: #e8e8e8 !important; }
 html.theme-white [class~="hover:bg-[#111]"]:hover { background-color: #e8e8e8 !important; }
+/* Translucent row highlight (particle shapes sit behind these rows) */
+html.theme-white [class~="hover:bg-white/[0.035]"]:hover { background-color: rgb(0 0 0 / 0.05) !important; }
 
 /* Works image containers keep dark backgrounds */
 html.theme-white .works-grid [class*="bg-[#000]"] { background-color: #000 !important; }
@@ -177,9 +179,20 @@ html.theme-white [class~="text-[#999]"] { color: #555 !important; }
 html.theme-white [class~="text-[#888]"] { color: #666 !important; }
 html.theme-white [class~="text-[#666]"] { color: #777 !important; }
 html.theme-white [class~="text-[#555]"] { color: #888 !important; }
+html.theme-white [class~="text-[#8a8a8a]"] { color: #666 !important; }
+html.theme-white [class~="text-[#777]"] { color: #777 !important; }
+html.theme-white [class~="text-[#a78bfa]"] { color: #6d28d9 !important; }
 html.theme-white [class~="text-[#444]"] { color: #999 !important; }
 html.theme-white [class~="text-[#333]"] { color: #aaa !important; }
 html.theme-white [class~="text-[#2a2a2a]"] { color: #bbb !important; }
+
+/* Cards that stay dark in the white theme (works grid, featured news) keep
+   light type, including their hover colour. */
+html.theme-white .works-grid [class~="text-white"],
+html.theme-white [class~="bg-[#0d0d0d]"] [class~="text-white"] { color: #ededed !important; }
+html.theme-white [class~="bg-[#0d0d0d]"] [class~="text-[#ccc]"] { color: #b5b5b5 !important; }
+html.theme-white .works-grid .group:hover [class~="group-hover:text-[#a78bfa]"] { color: #a78bfa !important; }
+html.theme-white .group:hover [class~="bg-[#0d0d0d]"] [class~="group-hover:text-[#8B5CF6]"] { color: #a78bfa !important; }
 
 /* Gradient overlays - keep dark on images */
 
@@ -188,13 +201,69 @@ html.theme-white ::-webkit-scrollbar-track { background: #f5f5f5; }
 html.theme-white ::-webkit-scrollbar-thumb { background: #ccc; }
 
 /* Canvas interactions more visible in white theme */
-html.theme-white canvas:not(.particle-hero):not(.particle-canvas) { opacity: 0.6; filter: invert(1) hue-rotate(180deg); }
+html.theme-white canvas:not(.particle-hero):not(.particle-canvas):not(.snow-canvas) { opacity: 0.6; filter: invert(1) hue-rotate(180deg); }
+
+/* ── Christmas theme: a deep winter night. It is a dark theme (the html
+   element also carries theme-black); only the dark surfaces turn navy. ── */
+html.theme-christmas {
+  --winter-glow:
+    radial-gradient(120% 70% at 50% -12%, rgba(64, 98, 170, 0.2), transparent 62%),
+    radial-gradient(100% 55% at 50% 112%, rgba(40, 72, 128, 0.24), transparent 66%);
+}
+html.theme-christmas body {
+  background-color: #070d1a !important;
+  background-image: var(--winter-glow);
+  background-attachment: fixed;
+}
+html.theme-christmas nav { background-color: rgba(7, 13, 26, 0.82) !important; border-color: #16233b !important; }
+html.theme-christmas [class~="bg-[#0a0a0a]"] { background-color: #070d1a !important; }
+/* An opaque card meant to look like the page round it (Activities' lecture
+   cards, over the particle map) carries the page's glow too, fixed to the
+   view as the page's is, or it shows as a darker box where the glow is.
+   The glow is a layer fixed to the view that the card cuts out (clip-path),
+   not a fixed background, which would have Chromium scroll the whole page
+   on the main thread, behind the particles' work. The layer covers the
+   card's own border, so the outline draws it again (the border colour
+   below). (Only for a mouse: iOS would not keep the page's own glow fixed.
+   And it stays put only while no ancestor of the card is transformed.) */
+@media (hover: hover) and (pointer: fine) {
+  html.theme-christmas [data-pitem="card"][class~="bg-[#0a0a0a]"] {
+    clip-path: inset(0);
+    outline: 1px solid #16233b;
+    outline-offset: -1px;
+  }
+  html.theme-christmas [data-pitem="card"][class~="bg-[#0a0a0a]"]::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background-color: #070d1a;
+    background-image: var(--winter-glow);
+  }
+}
+html.theme-christmas [class~="bg-[#0a0a0a]/80"] { background-color: rgb(7 13 26 / 0.8) !important; }
+html.theme-christmas [class~="bg-[#0a0a0a]/90"] { background-color: rgb(7 13 26 / 0.9) !important; }
+html.theme-christmas [class~="bg-[#0a0a0a]/95"] { background-color: rgb(7 13 26 / 0.95) !important; }
+html.theme-christmas [class~="bg-[#111]"] { background-color: #0c1628 !important; }
+html.theme-christmas [class~="bg-[#0d0d0d]"] { background-color: #0a1324 !important; }
+/* ...and a thumbnail that fades into such a card fades into the navy too */
+html.theme-christmas [class~="from-[#0d0d0d]"] { --tw-gradient-from: #0a1324 !important; }
+html.theme-christmas [class~="bg-[#1a1a1a]"] { background-color: #15233a !important; }
+html.theme-christmas [class~="border-[#1a1a1a]"] { border-color: #16233b !important; }
+html.theme-christmas [class~="border-[#2a2a2a]"] { border-color: #22324f !important; }
+/* Works images keep their black or dark mats */
+html.theme-christmas .works-grid [class*="bg-[#000]"] { background-color: #000 !important; }
+html.theme-christmas .works-grid [class*="bg-[#111]"] { background-color: #111 !important; }
+html.theme-christmas ::-webkit-scrollbar-track { background: #070d1a; }
+html.theme-christmas ::-webkit-scrollbar-thumb { background: #22324f; }
+
+/* Text the particles are currently drawing (e.g. the contact email) fades
+   out underneath so the two never fight; it stays in place for copy/click. */
+[data-pghost] { transition: color 0.6s ease !important; }
+:root [data-pghost="1"][data-pghost]:not(:focus-visible) { color: transparent !important; }
 
 /* About page photo area stays dark */
-html.theme-white .md\:w-\[42\%\] { background-color: #0a0a0a !important; }
-html.theme-white .md\:w-\[42\%\] [class*="from-[#0a0a0a]"] { --tw-gradient-from: #0a0a0a !important; }
-html.theme-white .md\:w-\[42\%\] [class*="to-\[#0a0a0a\]"] { --tw-gradient-to: #0a0a0a !important; }
-html.theme-white .md\:w-\[42\%\] [class*="text-white"] { color: #fff !important; }
 
 .theme-white {
   --bg: #f5f5f5;
@@ -223,7 +292,124 @@ html.theme-white .md\:w-\[42\%\] [class*="text-white"] { color: #fff !important;
 .home-hero .hero-cta:first-child:hover { background: var(--accent-purple) !important; color: #fff !important; }
 .home-hero .hero-cta + .hero-cta:hover { border-color: var(--accent-purple) !important; }
 
+/* ── Home: its colours, hint and theme chips follow the theme classes on
+   <html>, which the root layout's script sets before the first paint ── */
+.home-page {
+  --home-ink: #ededed;
+  --home-muted: #a3a3a3;
+  --home-quiet: #7a7a7a;
+  --home-rule: #2e2e2e;
+  --home-on-ink: #0a0a0a;
+  --home-chip: #444;
+}
+/* (the Christmas night glows a little at the top and bottom: one step brighter there) */
+html.theme-christmas .home-page { --home-quiet: #8a8a8a; }
+html.theme-white .home-page {
+  --home-ink: #111;
+  --home-muted: #4a4a4a;
+  --home-quiet: #6b6b6b;
+  --home-rule: #c4c4c4;
+  --home-on-ink: #f5f5f5;
+  --home-chip: #bbb;
+}
+html:not(.theme-christmas) .home-hint-snow,
+html.theme-christmas .home-hint-plain { display: none; }
+.home-hint { margin-bottom: 0.25rem; }
+/* In the snow the hint floats above the drift (at most ~37 px high on
+   phones, ~57 px on desktops), with a night halo for passing snow. */
+html.theme-christmas .home-hint { margin-bottom: 1.5rem; text-shadow: 0 0 3px #070d1a, 0 0 8px #070d1a; }
+@media (min-width: 48rem) {
+  html.theme-christmas .home-hint { margin-bottom: 2.75rem; }
+}
+/* The nav's carol toggle shows only in the snow, where the links close up a
+   little at 768 px to make room for it (keyed to <html> like the above). */
+html:not(.theme-christmas) .carol-toggle { display: none; }
+html.theme-christmas .nav-links { gap: 1.25rem; }
+@media (min-width: 64rem) {
+  html.theme-christmas .nav-links { gap: 2rem; }
+}
+/* Christmas Home: at first only the snow falls. The name, the lines under it,
+   its buttons and the corner marks stay in the page (for search engines,
+   screen readers and the keyboard) but unseen until a click or tap gathers
+   the snow into the name; they come in as the name completes, one after the
+   other, and go when it lets go of the snow. data-hero follows the particle
+   stage's gathering (HomeParticles): none or "idle" before, "forming",
+   "held", "releasing", or "fallback" when the particles cannot carry the
+   name, where everything shows as in the other themes, as it does with
+   reduced motion (the name stands formed there). Should the particles come
+   back after a fallback, it all stays shown ("kept") until the snow next
+   holds the name: what was shown never fades out on its own.
+   (filter, not opacity: the lines' own fade-in animates opacity.) */
+@media (prefers-reduced-motion: no-preference) {
+  html.theme-christmas .home-hero:not([data-hero="fallback"]):not([data-hero="kept"]) .hero-name { color: transparent !important; }
+  /* (kept: the particles are ready again, but the copy carries the name still) */
+  html.theme-christmas .home-hero[data-hero="kept"] .hero-name { color: var(--home-ink) !important; }
+  html.theme-christmas .home-hero .hero-reveal {
+    transition-property: filter, pointer-events;
+    transition-duration: 0.5s, 0s;
+    transition-timing-function: ease;
+    /* (to be pressed once half in, not while still unseen) */
+    transition-delay: var(--reveal-at, 0s), calc(var(--reveal-at, 0s) + 0.25s);
+    transition-behavior: normal, allow-discrete;
+  }
+  html.theme-christmas .home-hero:not([data-hero="held"]):not([data-hero="fallback"]):not([data-hero="kept"]) .hero-reveal {
+    filter: opacity(0);
+    transition: filter 0.45s ease;
+    /* (nothing to hover or press: a click there gathers the snow instead) */
+    pointer-events: none;
+    /* (nor is it copy the snow keeps clear of: readability.ts) */
+    --pveil: 1;
+  }
+  /* What the keyboard is on is never unseen (Tab also gathers the name). */
+  html.theme-christmas .home-hero:not([data-hero="held"]):not([data-hero="fallback"]):not([data-hero="kept"]) .hero-reveal:has(:focus-visible) {
+    filter: none;
+    transition-duration: 0.2s;
+    pointer-events: auto;
+    --pveil: 0;
+  }
+  /* The hint and the theme chips come in once the snow has been falling a
+     moment, on a visit that arrives in the snow (data-intro: it goes after
+     3.5 s, at once on arriving in another theme or leaving the snow). */
+  html.theme-christmas .home-hero[data-intro] .home-hint { animation-delay: 2.5s !important; }
+  html.theme-christmas .home-hero[data-intro] .home-chips {
+    /* (the fade alone, so the compositor can run it; nor are the chips to be
+       pressed unseen: the second animation lets them be pressed once in) */
+    animation: fadeIn 0.5s ease-out 2.5s both, homeChipsPress 0s 2.75s both;
+  }
+  /* (nor is a chip the keyboard is on unseen: it shows, to be pressed, at once.
+     Overriding rather than removing the animations keeps them running, so
+     leaving the chip never restarts the fade from nothing) */
+  html.theme-christmas .home-hero[data-intro] .home-chips:has(:focus-visible) { opacity: 1 !important; pointer-events: auto !important; }
+}
+/* Without the particles nothing gathers: the hint keeps to the index. */
+html.theme-christmas .home-hero[data-hero="fallback"] .home-hint-gather { display: none; }
+html.theme-christmas .home-hero[data-hero="fallback"] .home-hint-index { display: inline; }
+@keyframes homeChipsPress {
+  from { pointer-events: none; }
+  to   { pointer-events: auto; }
+}
+.theme-chip { border-color: var(--home-chip); }
+html.theme-black:not(.theme-christmas) .theme-chip[data-chip="black"],
+html.theme-white .theme-chip[data-chip="white"],
+html.theme-christmas .theme-chip[data-chip="christmas"] {
+  border-color: #8B5CF6;
+  box-shadow: inset 0 0 0 2px var(--chip-bg), inset 0 0 0 3px #8B5CF6;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .animate-fadeInUp, .animate-fadeIn { animation-duration: 1ms !important; animation-delay: 0ms !important; }
 }
+
+/* Section label — readable size, moderate tracking */
+.about-label {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.8125rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #a78bfa;
+}
+html.theme-white .about-label { color: #6d28d9; }
+
+/* Korean text: break between words, not syllables */
+body { word-break: keep-all; overflow-wrap: anywhere; }

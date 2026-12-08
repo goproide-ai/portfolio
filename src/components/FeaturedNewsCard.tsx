@@ -13,7 +13,7 @@ interface Props {
   accent: string;
 }
 
-export default function FeaturedNewsCard({ id, title, source, desc, url, img, accent }: Props) {
+export default function FeaturedNewsCard({ title, source, desc, url, img, accent }: Props) {
   return (
     <Link href={url} target="_blank" rel="noopener noreferrer" className="group block">
       <div
@@ -40,37 +40,34 @@ export default function FeaturedNewsCard({ id, title, source, desc, url, img, ac
             />
           ) : (
             <div
-              className="w-full h-full flex flex-col items-center justify-center gap-3"
-              style={{ background: "linear-gradient(135deg,#1a1a2e 0%,#16213e 50%,#0f3460 100%)" }}
+              className="w-full h-full flex flex-col justify-end gap-2 p-6"
+              style={{ background: `radial-gradient(120% 90% at 0% 0%, ${accent}33 0%, #0f1220 55%, #0b0b0f 100%)` }}
             >
-              <div className="w-12 h-12 rounded-full border-2 border-[#8B5CF6]/60 flex items-center justify-center">
-                <span className="text-2xl font-bold text-[#8B5CF6]">F</span>
-              </div>
-              <span className="font-mono text-xs text-[#8B5CF6]/80 tracking-[0.3em]">fol:in</span>
-              <span className="font-mono text-[9px] text-[#555] tracking-[0.2em]">중앙일보</span>
+              <span className="font-mono text-xs tracking-[0.2em] uppercase" style={{ color: accent }}>{source}</span>
+              <span className="text-2xl font-semibold text-[#fafafa] leading-tight">{title.split(" — ")[0]}</span>
             </div>
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0d0d0d] via-transparent to-transparent" />
+          {img && <div className="absolute inset-0 bg-gradient-to-t from-[#0d0d0d] via-transparent to-transparent" />}
         </div>
 
         <div className="p-6">
           <div className="flex items-center gap-3 mb-4">
             <span
-              className="font-mono text-[8px] tracking-[0.2em] uppercase px-2 py-0.5 border"
+              className="font-mono text-[11px] tracking-[0.2em] uppercase px-2 py-0.5 border"
               style={{ color: accent, borderColor: `${accent}40` }}
             >
               Featured
             </span>
-            <span className="font-mono text-[9px] text-[#555]">{source}</span>
+            <span className="font-mono text-[11px] text-[#8a8a8a]">{source}</span>
           </div>
 
-          <h3 className="text-base font-light text-white mb-3 leading-7 group-hover:text-[#8B5CF6] transition-colors">
+          <h3 className="text-lg font-medium text-white mb-3 leading-7 group-hover:text-[#8B5CF6] transition-colors">
             {title}
           </h3>
 
-          <p className="text-xs text-[#666] leading-7">{desc}</p>
+          <p className="text-sm text-[#ccc] leading-7">{desc}</p>
 
-          <div className="mt-5 flex items-center gap-2 text-[10px] font-mono text-[#555]">
+          <div className="mt-5 flex items-center gap-2 text-xs font-mono text-[#8a8a8a]">
             <span>Read Article</span>
             <span className="group-hover:translate-x-1 transition-transform inline-block">→</span>
           </div>
